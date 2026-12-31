@@ -4,7 +4,7 @@ Goat Community is the Android community hub for sharing posts, discussing Goat a
 
 ## Android build
 
-The project uses Gradle and Jetpack Compose. A debug APK can be built with:
+The project uses Gradle, Jetpack Compose, and the stable Android 16 (API 36) SDK. A debug APK can be built with:
 
 ```bash
 ./gradlew assembleDebug
