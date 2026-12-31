@@ -1,0 +1,380 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public herd member profile without private PII such as email addresses.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this profile."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Member display name shown on posts and comments (1..60 chars)."
+        },
+        "farmName": {
+          "type": "string",
+          "description": "Optional homestead or herd name (0..60 chars)."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional short bio about the member's herd (0..240 chars)."
+        },
+        "favoriteBreed": {
+          "type": "string",
+          "description": "Optional favorite goat breed (0..40 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "PhotoPost": {
+      "title": "PhotoPost",
+      "description": "Community goat photo post with caption, optional breed/goat name, and engagement counters.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "Firebase UID of the post author."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Snapshot of author display name (1..60 chars)."
+        },
+        "authorFarm": {
+          "type": "string",
+          "description": "Optional snapshot of author farm name (0..60 chars)."
+        },
+        "goatName": {
+          "type": "string",
+          "description": "Optional goat name (0..40 chars)."
+        },
+        "breed": {
+          "type": "string",
+          "description": "Optional goat breed (0..40 chars)."
+        },
+        "caption": {
+          "type": "string",
+          "description": "Photo caption (1..600 chars)."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Resized compressed JPEG photo encoded as base64 (max 450000 chars)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["community"],
+          "description": "Visibility scope enabling aligned community list queries."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Atomic count of community likes (>= 0)."
+        },
+        "commentsCount": {
+          "type": "integer",
+          "description": "Count of comments on this photo post (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "caption",
+        "photoBase64",
+        "visibility",
+        "likesCount",
+        "commentsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a community photo post.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "Firebase UID of commenter."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of commenter (1..60 chars)."
+        },
+        "text": {
+          "type": "string",
+          "description": "Comment text (1..500 chars)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["community"],
+          "description": "Visibility scope for aligned list queries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["authorId", "authorName", "text", "visibility", "createdAt"]
+    },
+    "CareTip": {
+      "title": "CareTip",
+      "description": "Community goat care advice post or question organized by care category.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "Firebase UID of author."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of author (1..60 chars)."
+        },
+        "authorFarm": {
+          "type": "string",
+          "description": "Optional farm name (0..60 chars)."
+        },
+        "postType": {
+          "type": "string",
+          "enum": ["ADVICE", "QUESTION"],
+          "description": "Whether the entry shares advice or asks a community question."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["APP_STORE", "GOATED_TV", "KEYBOARD", "BROWSER", "TIPS_TRICKS", "REQUESTS"],
+          "description": "Goat app ecosystem category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Clear headline (3..120 chars)."
+        },
+        "body": {
+          "type": "string",
+          "description": "Detailed care advice or question context (10..2000 chars)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["community"],
+          "description": "Visibility scope for aligned list queries."
+        },
+        "helpfulCount": {
+          "type": "integer",
+          "description": "Atomic count of helpful upvotes (>= 0)."
+        },
+        "repliesCount": {
+          "type": "integer",
+          "description": "Count of replies on this care post (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "postType",
+        "category",
+        "title",
+        "body",
+        "visibility",
+        "helpfulCount",
+        "repliesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CareReply": {
+      "title": "CareReply",
+      "description": "Answer or follow-up comment on a care tip or question.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "Firebase UID of reply author."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of reply author (1..60 chars)."
+        },
+        "text": {
+          "type": "string",
+          "description": "Reply body (1..800 chars)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["community"],
+          "description": "Visibility scope for aligned list queries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["authorId", "authorName", "text", "visibility", "createdAt"]
+    },
+    "LikeRecord": {
+      "title": "LikeRecord",
+      "description": "User-scoped marker doc tracking liked photo posts or helpful care tips.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user ID."
+        },
+        "targetId": {
+          "type": "string",
+          "description": "ID of the photo post or care tip."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "targetId", "createdAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "Public searchable Goat Hub member card without private PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "farmName": { "type": "string" },
+        "bio": { "type": "string" },
+        "favoriteBreed": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["community"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "visibility", "updatedAt"]
+    },
+    "ReactionRecord": {
+      "title": "ReactionRecord",
+      "description": "User-scoped active emoji reaction on a photo post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "emoji": { "type": "string", "enum": ["fire", "goat", "love", "laugh", "clap"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetId", "emoji", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Participant-only 1:1 direct message conversation.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array", "items": { "type": "string" } },
+        "participantNames": { "type": "object" },
+        "participantHandles": { "type": "object" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participants", "participantNames", "lastMessageText", "lastSenderId", "lastMessageAt", "createdAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Text, image, or voice message inside a participant-only conversation.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE"] },
+        "text": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "audioBase64": { "type": "string" },
+        "audioDurationSec": { "type": "integer", "description": "Duration in seconds (1..600)." },
+        "audioChunkCount": { "type": "integer", "description": "0 for inline clips, 1..8 for chunked long voice notes." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "text", "createdAt"]
+    },
+    "AudioChunk": {
+      "title": "AudioChunk",
+      "description": "Ordered Base64 chunk of a longer low-bitrate voice message.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "data": { "type": "string" }
+      },
+      "required": ["index", "data"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only profile doc for each Goat Hub member (no PII)."
+    },
+    "/users/{userId}/liked_posts/{postId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "User-scoped liked photo post IDs for instant feed state and atomic like counter sync."
+    },
+    "/users/{userId}/post_reactions/{postId}": {
+      "schema": { "$ref": "#/entities/ReactionRecord" },
+      "description": "User-scoped active emoji reaction per photo post."
+    },
+    "/users/{userId}/helpful_tips/{tipId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "User-scoped helpful care tip IDs for instant state and atomic counter sync."
+    },
+    "/member_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/MemberProfile" },
+      "description": "Public searchable Goat Hub member directory (no PII)."
+    },
+    "/photo_posts/{postId}": {
+      "schema": { "$ref": "#/entities/PhotoPost" },
+      "description": "Community Goat app screenshot & showcase feed."
+    },
+    "/photo_posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments on a community post."
+    },
+    "/care_tips/{tipId}": {
+      "schema": { "$ref": "#/entities/CareTip" },
+      "description": "Community App Hub tips and Q&A discussions."
+    },
+    "/care_tips/{tipId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/CareReply" },
+      "description": "Replies and answers on an App Hub post."
+    },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Participant-only 1:1 direct message conversations."
+    },
+    "/conversations/{convId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Messages inside a 1:1 conversation."
+    }
+  }
+}

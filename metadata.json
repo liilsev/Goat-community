@@ -1,0 +1,6 @@
+{
+  "name": "Goat Community",
+  "description": "Community hub to share screenshots, talk about apps like Goat App Store, Goated TV, Goat Keyboard, and Goat Browser, and swap tips and questions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
