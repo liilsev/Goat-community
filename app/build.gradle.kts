@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.capra.ghqvmk"
+    applicationId = "com.goat.community"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
