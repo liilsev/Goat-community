@@ -10,7 +10,7 @@ The project uses Gradle, Jetpack Compose, and the stable Android 16 (API 36) SDK
 ./gradlew assembleDebug
 ```
 
-GitHub Actions builds the debug APK on pushes to the `goat-community-fixes` branch and uploads it as the `goat-community-debug` artifact.
+GitHub Actions builds the debug APK on pushes to the `goat-community-fixes` branch and uploads it as the `goat-community-debug` artifact. The wrapper is invoked with Bash so the build does not depend on the executable bit being set in Git.
 
 ## Firebase setup
 
