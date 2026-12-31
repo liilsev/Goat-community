@@ -101,12 +101,14 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientIdResId = context.resources.getIdentifier(
+        "default_web_client_id", "string", context.packageName
+    )
+    if (clientIdResId == 0) {
         onUnauthenticated()
         return
     }
+    val clientId = context.getString(clientIdResId)
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -145,12 +147,14 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing.")
+    val clientIdResId = context.resources.getIdentifier(
+        "default_web_client_id", "string", context.packageName
+    )
+    if (clientIdResId == 0) {
+        onAuthError("Google Sign-In configuration missing. Add the Firebase google-services.json file.")
         return
     }
+    val clientId = context.getString(clientIdResId)
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
