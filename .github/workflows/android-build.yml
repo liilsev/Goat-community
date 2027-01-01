@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -39,25 +39,37 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate debug keystore
+      # Must match the same permanent signing key secrets as Goat-account so
+      # PackageManager.checkSignatures() grants automatic passwordless SSO.
+      - name: Set up the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GOAT_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GOAT_KEYSTORE_PASSWORD }}
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            password="$KEYSTORE_PASSWORD"
+          else
+            echo "::warning::GOAT_KEYSTORE_BASE64 is not set; using a throwaway key (SSO with Goat Account requires the shared permanent key)"
+            password=goat-release-build
+            keytool -genkeypair -keystore my-upload-key.jks -storepass "$password" -keypass "$password" -alias upload -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Goat Community"
+          fi
+          echo "STORE_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$password" >> "$GITHUB_ENV"
 
-      - name: Build debug APK
-        run: bash ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Build release APK
+        run: bash ./gradlew --no-daemon --stacktrace :app:assembleRelease
 
-      - name: Upload debug APK
+      - name: Show which key signed the APK
+        run: |
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose --min-sdk-version 21 --print-certs app/build/outputs/apk/release/*.apk > signature.txt
+          grep -E "Verified using v[123] |SHA-1" signature.txt
+          for v in 1 2 3; do grep -q "Verified using v$v scheme.*: true" signature.txt; done
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: goat-community-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: goat-community-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14

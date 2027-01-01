@@ -80,10 +80,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.AccountLink
 import com.example.data.CapraRepository
 import com.example.data.CarePostType
 import com.example.data.CareTip
@@ -93,6 +95,7 @@ import com.example.data.PhotoPost
 import com.example.data.UiState
 import com.example.ui.CapraViewModel
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.openGoatAccount
 import com.example.ui.auth.signOutFromCapra
 import com.example.ui.care.CareTipDetailScreen
 import com.example.ui.care.CareTipsScreen
@@ -161,6 +164,36 @@ fun AppContent() {
     if (user == null) {
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val credentialManager = remember(context) { CredentialManager.create(context) }
+        var verifyTrigger by remember { mutableStateOf(0) }
+        var shouldRecheckOnResume by remember { mutableStateOf(false) }
+
+        LaunchedEffect(user.uid, verifyTrigger) {
+            if (!AccountLink.isInstalled(context)) {
+                signOutFromCapra(credentialManager = credentialManager, scope = scope)
+                return@LaunchedEffect
+            }
+            val linked = AccountLink.readOrNull(context) ?: return@LaunchedEffect
+            val emailMismatch = linked.isActive &&
+                linked.email.isNotBlank() &&
+                !user.email.isNullOrBlank() &&
+                !linked.email.equals(user.email, ignoreCase = true)
+            if (!linked.isActive || emailMismatch) {
+                signOutFromCapra(credentialManager = credentialManager, scope = scope)
+            }
+        }
+
+        LifecycleResumeEffect(user.uid) {
+            if (shouldRecheckOnResume) {
+                verifyTrigger++
+            }
+            onPauseOrDispose {
+                shouldRecheckOnResume = true
+            }
+        }
+
         key(user.uid) {
             CapraAuthenticatedApp(
                 currentUserId = user.uid,
@@ -465,10 +498,12 @@ private fun CapraAuthenticatedApp(
                                 onDeleteTip = { viewModel.deleteCareTip(it.id) },
                                 onEditTip = { editingCareTip = it },
                                 onSignOut = {
-                                    signOutFromCapra(
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                    )
+                                    if (!openGoatAccount(context)) {
+                                        signOutFromCapra(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                        )
+                                    }
                                 },
                             )
                         }

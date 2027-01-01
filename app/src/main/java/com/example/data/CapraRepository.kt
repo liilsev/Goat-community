@@ -31,7 +31,7 @@ class CapraRepository(
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("Please sign in with Google before accessing Goat Community.")
+            ?: throw IllegalStateException("Please connect with Goat Account before accessing Goat Community.")
 
     // --- User Profile ---
 

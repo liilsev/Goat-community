@@ -9,6 +9,16 @@
          so Goat Community can sign in automatically with that same identity. -->
     <uses-permission android:name="com.goat.account.permission.READ_ACCOUNT" />
 
+    <!-- Android 11+ package visibility so resolveContentProvider and the MANAGE intent see Goat Account -->
+    <queries>
+        <package android:name="com.goat.account" />
+        <provider android:authorities="com.goat.account.provider" />
+        <intent>
+            <action android:name="com.goat.account.action.MANAGE" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
