@@ -2,7 +2,6 @@ package com.example.ui.auth
 
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,8 +57,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.R
 import com.example.data.AccountLink
@@ -67,11 +64,7 @@ import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
 import com.example.ui.theme.LocalGlassTokens
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
-import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -98,99 +91,36 @@ private sealed interface GoatConnectState {
 }
 
 /**
- * Fallback silent Google sign-in strictly pinned to [expectedEmail] from Goat Account.
- * Never signs into any other Google account and never shows a password prompt.
+ * Uses only the already-authenticated Goat Account app session. The provider checks
+ * the caller's signing certificate and Connected Apps revocation state before it
+ * returns a short-lived Firebase custom token. No Google picker or second login.
  */
-private suspend fun connectMatchingGoogleAccount(context: Context, expectedEmail: String): Boolean {
-    val activity = context.findActivity() ?: return false
-    val clientIdResId = context.resources.getIdentifier(
-        "default_web_client_id", "string", context.packageName
-    )
-    if (clientIdResId == 0) return false
-    return try {
-        val option = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(true)
-            .setServerClientId(context.getString(clientIdResId))
-            .build()
-        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-        val cred = CredentialManager.create(context).getCredential(activity, request).credential
-        if (cred !is CustomCredential || cred.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) return false
-        val google = GoogleIdTokenCredential.createFrom(cred.data)
-        if (!google.id.equals(expectedEmail, ignoreCase = true)) return false
-        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(google.idToken, null)).await()
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w("Auth", "Exact-email Google auto-connect failed: ${e.message}")
-        false
-    }
-}
+private suspend fun connectWithGoatAccount(context: Context): GoatConnectState {
+    if (!AccountLink.isInstalled(context)) return GoatConnectState.NotInstalled
 
-private suspend fun signOutCurrentSession(credentialManager: CredentialManager) {
-    withContext(NonCancellable) {
-        runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
-        Firebase.auth.signOut()
-    }
-}
-
-/**
- * Connects Goat Community strictly through the active Goat Account session:
- * 1. Primary path: signature-verified Firebase custom token handoff from Goat Account
- *    (silent, zero password, zero picker — works for both Google and email/password accounts).
- * 2. Fallback (only if the SSO token service isn't available yet or signature doesn't match):
- *    silent Google Credential Manager strictly matching the email reported by Goat Account.
- */
-/**
- * Free-plan sign-in: read the active Goat Account identity, then authenticate that
- * exact Google account directly with Firebase Authentication. This deliberately
- * avoids the custom-token Cloud Function, which requires the Blaze billing plan.
- *
- * Google-backed Goat Accounts work with this path. Non-Google/password-only accounts
- * need a trusted token-minting backend and are not silently transferable on Spark.
- */
-private suspend fun connectWithGoatAccount(
-    context: Context,
-    credentialManager: CredentialManager,
-): GoatConnectState {
-    if (!AccountLink.isInstalled(context)) {
-        if (Firebase.auth.currentUser != null) {
-            signOutCurrentSession(credentialManager)
+    return when (val result = AccountLink.requestAuthToken(context)) {
+        is com.example.data.SsoTokenResult.Ready -> try {
+            val signedIn = Firebase.auth.signInWithCustomToken(result.customToken).await()
+            if (signedIn.user?.uid == result.uid) {
+                GoatConnectState.Connected
+            } else {
+                Firebase.auth.signOut()
+                GoatConnectState.Unavailable("Goat Account returned a different account identity. Please retry.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Auth", "Goat Account SSO sign-in failed: ${e.message}")
+            GoatConnectState.Unavailable(e.message ?: "Could not connect to Goat Account.")
         }
-        return GoatConnectState.NotInstalled
-    }
-
-    val linked = AccountLink.readOrNull(context)
-    if (linked == null) {
-        return GoatConnectState.Unavailable(
-            "Could not read Goat Account. Open Goat Account, then retry.",
-        )
-    }
-    if (!linked.isActive || linked.email.isBlank()) {
-        if (Firebase.auth.currentUser != null) {
-            signOutCurrentSession(credentialManager)
-        }
-        return GoatConnectState.SignedOut
-    }
-
-    val existingEmail = Firebase.auth.currentUser?.email
-    if (!existingEmail.isNullOrBlank() &&
-        existingEmail.equals(linked.email, ignoreCase = true)
-    ) {
-        return GoatConnectState.Connected
-    }
-
-    if (Firebase.auth.currentUser != null) {
-        signOutCurrentSession(credentialManager)
-    }
-
-    return if (connectMatchingGoogleAccount(context, linked.email)) {
-        GoatConnectState.Connected
-    } else {
-        GoatConnectState.Unavailable(
-            "Couldn't sign in with ${linked.email}. Make sure Goat Account uses a Google account, then retry and choose that same Google account.",
-        )
+        com.example.data.SsoTokenResult.SignedOut -> GoatConnectState.SignedOut
+        com.example.data.SsoTokenResult.Revoked -> GoatConnectState.Revoked
+        is com.example.data.SsoTokenResult.SignatureMismatch ->
+            GoatConnectState.SignatureMismatch(result.message)
+        com.example.data.SsoTokenResult.Unavailable ->
+            GoatConnectState.Unavailable("Goat Account isn't available. Open Goat Account and retry.")
+        is com.example.data.SsoTokenResult.Error ->
+            GoatConnectState.Unavailable(result.message)
     }
 }
 
@@ -233,7 +163,7 @@ fun AuthScreen(
     LaunchedEffect(checkTrigger) {
         connectState = GoatConnectState.Checking
         actionError = null
-        val result = connectWithGoatAccount(context, credentialManager)
+        val result = connectWithGoatAccount(context)
         connectState = result
         if (result == GoatConnectState.Connected) {
             onAuthSuccess()
