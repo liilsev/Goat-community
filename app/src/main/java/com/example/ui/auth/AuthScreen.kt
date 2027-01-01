@@ -63,7 +63,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.R
 import com.example.data.AccountLink
-import com.example.data.SsoTokenResult
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
@@ -143,6 +142,14 @@ private suspend fun signOutCurrentSession(credentialManager: CredentialManager) 
  * 2. Fallback (only if the SSO token service isn't available yet or signature doesn't match):
  *    silent Google Credential Manager strictly matching the email reported by Goat Account.
  */
+/**
+ * Free-plan sign-in: read the active Goat Account identity, then authenticate that
+ * exact Google account directly with Firebase Authentication. This deliberately
+ * avoids the custom-token Cloud Function, which requires the Blaze billing plan.
+ *
+ * Google-backed Goat Accounts work with this path. Non-Google/password-only accounts
+ * need a trusted token-minting backend and are not silently transferable on Spark.
+ */
 private suspend fun connectWithGoatAccount(
     context: Context,
     credentialManager: CredentialManager,
@@ -155,97 +162,35 @@ private suspend fun connectWithGoatAccount(
     }
 
     val linked = AccountLink.readOrNull(context)
-    val ssoResult = AccountLink.requestAuthToken(context)
-
-    return when (ssoResult) {
-        is SsoTokenResult.Ready -> {
-            try {
-                val existing = Firebase.auth.currentUser
-                if (existing == null || existing.uid != ssoResult.uid) {
-                    if (existing != null) {
-                        signOutCurrentSession(credentialManager)
-                    }
-                    Firebase.auth.signInWithCustomToken(ssoResult.customToken).await()
-                }
-                val signedInUser = Firebase.auth.currentUser
-                if (signedInUser != null &&
-                    signedInUser.displayName.isNullOrBlank() &&
-                    ssoResult.displayName.isNotBlank()
-                ) {
-                    runCatching {
-                        signedInUser.updateProfile(
-                            UserProfileChangeRequest.Builder()
-                                .setDisplayName(ssoResult.displayName)
-                                .build(),
-                        ).await()
-                    }
-                }
-                GoatConnectState.Connected
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("Auth", "Custom token sign-in failed: ${e.message}")
-                GoatConnectState.Unavailable(
-                    e.localizedMessage ?: "Could not finish connecting with Goat Account.",
-                )
-            }
+    if (linked == null) {
+        return GoatConnectState.Unavailable(
+            "Could not read Goat Account. Open Goat Account, then retry.",
+        )
+    }
+    if (!linked.isActive || linked.email.isBlank()) {
+        if (Firebase.auth.currentUser != null) {
+            signOutCurrentSession(credentialManager)
         }
+        return GoatConnectState.SignedOut
+    }
 
-        SsoTokenResult.SignedOut -> {
-            if (Firebase.auth.currentUser != null) {
-                signOutCurrentSession(credentialManager)
-            }
-            GoatConnectState.SignedOut
-        }
+    val existingEmail = Firebase.auth.currentUser?.email
+    if (!existingEmail.isNullOrBlank() &&
+        existingEmail.equals(linked.email, ignoreCase = true)
+    ) {
+        return GoatConnectState.Connected
+    }
 
-        SsoTokenResult.Revoked -> {
-            if (Firebase.auth.currentUser != null) {
-                signOutCurrentSession(credentialManager)
-            }
-            GoatConnectState.Revoked
-        }
+    if (Firebase.auth.currentUser != null) {
+        signOutCurrentSession(credentialManager)
+    }
 
-        is SsoTokenResult.SignatureMismatch -> {
-            if (linked != null && linked.isActive && linked.email.isNotBlank()) {
-                val existingEmail = Firebase.auth.currentUser?.email
-                if (!existingEmail.isNullOrBlank() && existingEmail.equals(linked.email, ignoreCase = true)) {
-                    return GoatConnectState.Connected
-                }
-                if (connectMatchingGoogleAccount(context, linked.email)) {
-                    return GoatConnectState.Connected
-                }
-            }
-            if (Firebase.auth.currentUser != null) {
-                signOutCurrentSession(credentialManager)
-            }
-            GoatConnectState.SignatureMismatch(ssoResult.message)
-        }
-
-        SsoTokenResult.Unavailable,
-        is SsoTokenResult.Error,
-        -> {
-            if (linked == null || !linked.isActive) {
-                if (linked != null && !linked.isActive && Firebase.auth.currentUser != null) {
-                    signOutCurrentSession(credentialManager)
-                }
-                return GoatConnectState.SignedOut
-            }
-            val existingEmail = Firebase.auth.currentUser?.email
-            if (linked.email.isNotBlank() &&
-                !existingEmail.isNullOrBlank() &&
-                existingEmail.equals(linked.email, ignoreCase = true)
-            ) {
-                return GoatConnectState.Connected
-            }
-            if (linked.email.isNotBlank() && connectMatchingGoogleAccount(context, linked.email)) {
-                return GoatConnectState.Connected
-            }
-            val detail = when (ssoResult) {
-                is SsoTokenResult.Error -> ssoResult.message
-                else -> "Update Goat Account to enable automatic passwordless sign-in, then tap Retry."
-            }
-            GoatConnectState.Unavailable(detail)
-        }
+    return if (connectMatchingGoogleAccount(context, linked.email)) {
+        GoatConnectState.Connected
+    } else {
+        GoatConnectState.Unavailable(
+            "Couldn't sign in with ${linked.email}. Make sure Goat Account uses a Google account, then retry and choose that same Google account.",
+        )
     }
 }
 
