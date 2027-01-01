@@ -62,6 +62,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.AccountLink
+import com.example.data.LinkState
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
@@ -133,6 +135,73 @@ fun attemptAutoSignIn(
             onUnauthenticated()
         }
     }
+}
+
+/**
+ * Connects Goat Community to the account the Goat Account app has, when that is a
+ * Google account. Returns false when it could not (e.g. an email/password account, or
+ * the on-device account doesn't match what Goat Account reports) so the caller can fall
+ * back to the normal sign-in screen.
+ */
+private suspend fun connectGoogleAccount(context: Context, email: String): Boolean {
+    val activity = context.findActivity() ?: return false
+    val clientIdResId = context.resources.getIdentifier(
+        "default_web_client_id", "string", context.packageName
+    )
+    if (clientIdResId == 0) return false
+    return try {
+        val option = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(true)
+            .setServerClientId(context.getString(clientIdResId))
+            .build()
+        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+        val cred = CredentialManager.create(context).getCredential(activity, request).credential
+        if (cred !is CustomCredential || cred.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) return false
+        val google = GoogleIdTokenCredential.createFrom(cred.data)
+        // Never sign in a different account than the one Goat Account shows.
+        if (!google.id.equals(email, ignoreCase = true)) return false
+        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(google.idToken, null)).await()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Auth", "Automatic connect with Goat Account failed: ${e.message}")
+        false
+    }
+}
+
+/**
+ * Tries, in order: the account the Goat Account app already has signed in (so Goat
+ * Community connects automatically when that app is installed and signed in), then a
+ * silent Google credential already authorized on this device, and finally gives up so
+ * the caller can show the manual sign-in button.
+ */
+private suspend fun attemptGoatAccountThenSilentSignIn(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onAuthSuccess: () -> Unit,
+    onUnauthenticated: () -> Unit,
+) {
+    if (Firebase.auth.currentUser != null) {
+        onAuthSuccess()
+        return
+    }
+    val linked = AccountLink.read(context)
+    if (linked.state == LinkState.READY && linked.email.isNotBlank() &&
+        connectGoogleAccount(context, linked.email)
+    ) {
+        onAuthSuccess()
+        return
+    }
+    attemptAutoSignIn(
+        context = context,
+        credentialManager = credentialManager,
+        onAuthSuccess = onAuthSuccess,
+        onUnauthenticated = onUnauthenticated,
+        scope = scope,
+    )
 }
 
 fun onGoogleSignInClicked(
@@ -213,15 +282,15 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+        attemptGoatAccountThenSilentSignIn(
             context = context,
             credentialManager = credentialManager,
+            scope = scope,
             onAuthSuccess = {
                 isAutoChecking = false
                 onAuthSuccess()
             },
             onUnauthenticated = { isAutoChecking = false },
-            scope = scope,
         )
     }
 
