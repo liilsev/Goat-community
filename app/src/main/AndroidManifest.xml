@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Lets us read the active account from the Goat Account app, if it's installed,
          so Goat Community can sign in automatically with that same identity. -->
-    <uses-permission android:name="com.aistudio.goataccount.permission.READ_ACCOUNT" />
+    <uses-permission android:name="com.goat.account.permission.READ_ACCOUNT" />
 
     <application
         android:allowBackup="true"

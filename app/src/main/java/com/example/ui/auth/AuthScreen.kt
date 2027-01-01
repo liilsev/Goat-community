@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +64,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
 import com.example.data.AccountLink
+import com.example.data.LinkedAccount
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
@@ -180,6 +182,7 @@ private suspend fun attemptGoatAccountThenSilentSignIn(
     context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    onGoatAccountStatus: (installed: Boolean, account: LinkedAccount?) -> Unit,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
 ) {
@@ -187,8 +190,12 @@ private suspend fun attemptGoatAccountThenSilentSignIn(
         onAuthSuccess()
         return
     }
-    val linked = AccountLink.read(context)
-    if (linked.isActive && linked.email.isNotBlank() && connectGoogleAccount(context, linked.email)) {
+    val installed = AccountLink.isInstalled(context)
+    val linked = if (installed) AccountLink.read(context) else null
+    onGoatAccountStatus(installed, linked)
+    if (linked != null && linked.isActive && linked.email.isNotBlank() &&
+        connectGoogleAccount(context, linked.email)
+    ) {
         onAuthSuccess()
         return
     }
@@ -277,12 +284,18 @@ fun AuthScreen(
     var isAutoChecking by remember { mutableStateOf(true) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var goatAccountInstalled by remember { mutableStateOf(false) }
+    var goatAccountActive by remember { mutableStateOf<LinkedAccount?>(null) }
 
     LaunchedEffect(Unit) {
         attemptGoatAccountThenSilentSignIn(
             context = context,
             credentialManager = credentialManager,
             scope = scope,
+            onGoatAccountStatus = { installed, account ->
+                goatAccountInstalled = installed
+                goatAccountActive = account?.takeIf { it.isActive }
+            },
             onAuthSuccess = {
                 isAutoChecking = false
                 onAuthSuccess()
@@ -476,6 +489,29 @@ fun AuthScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+                }
+
+                if (!isAutoChecking && goatAccountInstalled) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val account = goatAccountActive
+                    Text(
+                        text = if (account != null) {
+                            "Goat Account found (${account.name.ifBlank { account.email }})," +
+                                " but it isn't a Google account we can connect automatically."
+                        } else {
+                            "Goat Account is installed but nobody is signed in there yet."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { context.startActivity(AccountLink.manageIntent()) },
+                        enabled = !isSigningIn,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) { Text("Open Goat Account") }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

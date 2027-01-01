@@ -17,25 +17,26 @@ class LinkedAccount(
 
 /**
  * Reads who is signed in from the Goat Account app's read-only ContentProvider
- * (content://com.aistudio.goataccount.kzvqmr.provider/account), so Goat Community can
- * sign in automatically with that same identity. It never hands out passwords or
- * tokens — only the profile fields the Goat Account app chooses to share, and nothing
- * at all once its owner revokes this app's access from its Connected Apps screen.
+ * (content://com.goat.account.provider/account), so Goat Community can sign in
+ * automatically with that same identity. It never hands out passwords or tokens —
+ * only the profile fields the Goat Account app chooses to share, and nothing at all
+ * once its owner revokes this app's access from its Connected Apps screen.
  *
- * Reading it requires holding com.aistudio.goataccount.permission.READ_ACCOUNT, which
- * is declared in AndroidManifest.xml.
+ * Reading it requires holding com.goat.account.permission.READ_ACCOUNT, which is
+ * declared in AndroidManifest.xml.
  */
 object AccountLink {
-    private const val ACCOUNT_PACKAGE = "com.aistudio.goataccount.kzvqmr"
+    private const val ACCOUNT_PACKAGE = "com.goat.account"
     private const val AUTHORITY = "$ACCOUNT_PACKAGE.provider"
     private val ACCOUNT_URI: Uri = Uri.parse("content://$AUTHORITY/account")
 
     fun isInstalled(context: Context): Boolean =
         context.packageManager.resolveContentProvider(AUTHORITY, 0)?.packageName == ACCOUNT_PACKAGE
 
-    /** Opens the Goat Account app (it has its own launcher icon) so the person can sign in there. */
-    fun launchIntent(context: Context): Intent? =
-        context.packageManager.getLaunchIntentForPackage(ACCOUNT_PACKAGE)
+    /** Goat Account has no launcher icon — other Goat apps open it this way. */
+    fun manageIntent(): Intent = Intent("$ACCOUNT_PACKAGE.action.MANAGE")
+        .setPackage(ACCOUNT_PACKAGE)
+        .addCategory(Intent.CATEGORY_DEFAULT)
 
     suspend fun read(context: Context): LinkedAccount = withContext(Dispatchers.IO) {
         if (!isInstalled(context)) return@withContext LinkedAccount(isActive = false)
