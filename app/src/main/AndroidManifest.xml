@@ -5,16 +5,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Lets us read the active account from the Goat Account app, if it's installed,
-         so Goat Community can sign in automatically with that same identity. -->
-    <uses-permission android:name="com.goat.account.permission.READ_ACCOUNT" />
+    <!-- Permission declared by the current Goat Account application. -->
+    <uses-permission android:name="com.aistudio.goataccount.permission.READ_ACCOUNT" />
 
-    <!-- Android 11+ package visibility so resolveContentProvider and the MANAGE intent see Goat Account -->
     <queries>
-        <package android:name="com.goat.account" />
-        <provider android:authorities="com.goat.account.provider" />
+        <package android:name="com.aistudio.goataccount.kzvqmr" />
+        <provider android:authorities="com.aistudio.goataccount.kzvqmr.provider" />
         <intent>
-            <action android:name="com.goat.account.action.MANAGE" />
+            <action android:name="com.aistudio.goataccount.kzvqmr.action.MANAGE" />
             <category android:name="android.intent.category.DEFAULT" />
         </intent>
     </queries>
@@ -35,7 +33,6 @@
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
