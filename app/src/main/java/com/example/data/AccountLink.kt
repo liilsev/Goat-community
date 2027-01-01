@@ -6,59 +6,54 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class LinkState { NOT_INSTALLED, OUTDATED, SIGNED_OUT, NEEDS_APPROVAL, REVOKED, READY }
-
+/** What AccountLink.read found about the Goat Account app on this device. */
 class LinkedAccount(
-    val state: LinkState,
+    val isActive: Boolean,
     val email: String = "",
     val name: String = "",
     val handle: String = "",
     val number: Long = 0L,
-    val avatar: ByteArray? = null,
-    val bio: String = "",
-    val phone: String = "",
-    val createdAt: Long = 0L,
 )
 
 /**
- * Reads who is signed in from the Goat Account app, the same way Goat Store does, so
- * Goat Community can sign in automatically with that identity. It never hands out
- * passwords or tokens — only the profile fields the Goat Account app chooses to share.
+ * Reads who is signed in from the Goat Account app's read-only ContentProvider
+ * (content://com.aistudio.goataccount.kzvqmr.provider/account), so Goat Community can
+ * sign in automatically with that same identity. It never hands out passwords or
+ * tokens — only the profile fields the Goat Account app chooses to share, and nothing
+ * at all once its owner revokes this app's access from its Connected Apps screen.
+ *
+ * Reading it requires holding com.aistudio.goataccount.permission.READ_ACCOUNT, which
+ * is declared in AndroidManifest.xml.
  */
 object AccountLink {
-    private const val ACCOUNT_PACKAGE = "com.goat.account"
+    private const val ACCOUNT_PACKAGE = "com.aistudio.goataccount.kzvqmr"
     private const val AUTHORITY = "$ACCOUNT_PACKAGE.provider"
-
-    fun approvalIntent(): Intent = Intent("$ACCOUNT_PACKAGE.action.APPROVE_BACKUP").setPackage(ACCOUNT_PACKAGE)
-
-    /** The account app has no launcher icon, so this is how it is opened. */
-    fun manageIntent(): Intent = Intent("$ACCOUNT_PACKAGE.action.MANAGE").setPackage(ACCOUNT_PACKAGE)
+    private val ACCOUNT_URI: Uri = Uri.parse("content://$AUTHORITY/account")
 
     fun isInstalled(context: Context): Boolean =
         context.packageManager.resolveContentProvider(AUTHORITY, 0)?.packageName == ACCOUNT_PACKAGE
 
+    /** Opens the Goat Account app (it has its own launcher icon) so the person can sign in there. */
+    fun launchIntent(context: Context): Intent? =
+        context.packageManager.getLaunchIntentForPackage(ACCOUNT_PACKAGE)
+
     suspend fun read(context: Context): LinkedAccount = withContext(Dispatchers.IO) {
-        if (!isInstalled(context)) return@withContext LinkedAccount(LinkState.NOT_INSTALLED)
-        val reply = runCatching {
-            context.contentResolver.call(Uri.parse("content://$AUTHORITY"), "backup_profile", null, null)
-        }.getOrNull()
-        val state = when (reply?.getString("state")) {
-            null -> LinkState.OUTDATED
-            "signed_out" -> LinkState.SIGNED_OUT
-            "needs_approval" -> LinkState.NEEDS_APPROVAL
-            "revoked" -> LinkState.REVOKED
-            else -> LinkState.READY
+        if (!isInstalled(context)) return@withContext LinkedAccount(isActive = false)
+        val row = runCatching {
+            context.contentResolver.query(ACCOUNT_URI, null, null, null, null)
+        }.getOrNull()?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            fun col(name: String) = cursor.getColumnIndex(name).takeIf { it >= 0 }
+            val active = col("active")?.let { cursor.getInt(it) == 1 } ?: false
+            if (!active) return@use null
+            LinkedAccount(
+                isActive = true,
+                email = col("email")?.let { cursor.getString(it) }.orEmpty(),
+                name = col("display_name")?.let { cursor.getString(it) }.orEmpty(),
+                handle = col("goat_handle")?.let { cursor.getString(it) }.orEmpty(),
+                number = col("user_number")?.let { cursor.getLong(it) } ?: 0L,
+            )
         }
-        LinkedAccount(
-            state = state,
-            email = reply?.getString("email").orEmpty(),
-            name = reply?.getString("display_name").orEmpty(),
-            handle = reply?.getString("goat_handle").orEmpty(),
-            number = reply?.getLong("user_number") ?: 0L,
-            avatar = reply?.getByteArray("avatar"),
-            bio = reply?.getString("bio").orEmpty(),
-            phone = reply?.getString("phone").orEmpty(),
-            createdAt = reply?.getLong("created_at") ?: 0L,
-        )
+        row ?: LinkedAccount(isActive = false)
     }
 }

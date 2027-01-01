@@ -63,7 +63,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
 import com.example.data.AccountLink
-import com.example.data.LinkState
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
@@ -189,9 +188,7 @@ private suspend fun attemptGoatAccountThenSilentSignIn(
         return
     }
     val linked = AccountLink.read(context)
-    if (linked.state == LinkState.READY && linked.email.isNotBlank() &&
-        connectGoogleAccount(context, linked.email)
-    ) {
+    if (linked.isActive && linked.email.isNotBlank() && connectGoogleAccount(context, linked.email)) {
         onAuthSuccess()
         return
     }
