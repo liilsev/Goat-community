@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forum
@@ -36,11 +37,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,13 +59,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
 import com.example.data.AccountLink
 import com.example.data.LinkedAccount
@@ -70,12 +75,12 @@ import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
 import com.example.ui.theme.LocalGlassTokens
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -208,49 +213,21 @@ private suspend fun attemptGoatAccountThenSilentSignIn(
     )
 }
 
-fun onGoogleSignInClicked(
-    context: Context,
-    credentialManager: CredentialManager,
+/**
+ * Signs into the same account Goat Account already has, with its password — the only
+ * sign-in path left once Goat Account is detected and isn't a Google account.
+ */
+private fun signInWithGoatAccountPassword(
+    email: String,
+    password: String,
+    scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {},
 ) {
-    val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context.")
-        return
-    }
-    val clientIdResId = context.resources.getIdentifier(
-        "default_web_client_id", "string", context.packageName
-    )
-    if (clientIdResId == 0) {
-        onAuthError("Google Sign-In configuration missing. Add the Firebase google-services.json file.")
-        return
-    }
-    val clientId = context.getString(clientIdResId)
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
     scope.launch {
-        try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onAuthError("Unexpected credential type returned.")
-            }
-        } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
-        }
+        runCatching { Firebase.auth.signInWithEmailAndPassword(email, password).await() }
+            .onSuccess { onAuthSuccess() }
+            .onFailure { onAuthError(it.localizedMessage ?: "Could not sign in. Check the password and try again.") }
     }
 }
 
@@ -286,8 +263,12 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var goatAccountInstalled by remember { mutableStateOf(false) }
     var goatAccountActive by remember { mutableStateOf<LinkedAccount?>(null) }
+    var password by remember { mutableStateOf("") }
+    var checkTrigger by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(checkTrigger) {
+        isAutoChecking = true
+        errorMessage = null
         attemptGoatAccountThenSilentSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -302,6 +283,12 @@ fun AuthScreen(
             },
             onUnauthenticated = { isAutoChecking = false },
         )
+    }
+
+    // Re-checks when coming back from the Goat Account app (e.g. after signing in there).
+    LifecycleResumeEffect(Unit) {
+        checkTrigger++
+        onPauseOrDispose {}
     }
 
     val tokens = LocalGlassTokens.current
@@ -439,79 +426,147 @@ fun AuthScreen(
                     }
                 }
 
-                Button(
-                    onClick = {
-                        errorMessage = null
-                        isSigningIn = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isSigningIn = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isSigningIn = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isSigningIn = false
-                            },
-                        )
-                    },
-                    enabled = !isSigningIn && !isAutoChecking,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("google_sign_in_button"),
-                ) {
-                    if (isSigningIn || isAutoChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (isAutoChecking) "Checking account..." else "Signing in...",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.sign_in_with_google),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                when {
+                    isAutoChecking -> {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Connecting with Goat Account...", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
-                }
 
-                if (!isAutoChecking && goatAccountInstalled) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val account = goatAccountActive
-                    Text(
-                        text = if (account != null) {
-                            "Goat Account found (${account.name.ifBlank { account.email }})," +
-                                " but it isn't a Google account we can connect automatically."
-                        } else {
-                            "Goat Account is installed but nobody is signed in there yet."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { context.startActivity(AccountLink.manageIntent()) },
-                        enabled = !isSigningIn,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) { Text("Open Goat Account") }
+                    !goatAccountInstalled -> {
+                        Text(
+                            text = "Goat Community signs in through the Goat Account app." +
+                                " Install it, sign in there, then come back.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = { checkTrigger++ },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                        ) { Text("I installed it \u2014 Retry") }
+                    }
+
+                    goatAccountActive == null -> {
+                        Text(
+                            text = "Goat Account is installed but nobody is signed in there yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = { context.startActivity(AccountLink.manageIntent()) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                        ) { Text("Open Goat Account") }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = { checkTrigger++ }) { Text("I signed in \u2014 Retry") }
+                    }
+
+                    else -> {
+                        val account = goatAccountActive!!
+                        Text(
+                            text = "Continue as ${account.name.ifBlank { account.email }}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = account.email,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Goat Account email") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Goat Account password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth().testTag("account_password"),
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                errorMessage = null
+                                isSigningIn = true
+                                signInWithGoatAccountPassword(
+                                    email = account.email,
+                                    password = password,
+                                    scope = scope,
+                                    onAuthSuccess = {
+                                        isSigningIn = false
+                                        onAuthSuccess()
+                                    },
+                                    onAuthError = { msg ->
+                                        isSigningIn = false
+                                        errorMessage = msg
+                                    },
+                                )
+                            },
+                            enabled = !isSigningIn && password.isNotBlank(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("goat_account_continue_button"),
+                        ) {
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text("Signing in...", style = MaterialTheme.typography.labelLarge)
+                            } else {
+                                Text(
+                                    text = "Continue",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = { context.startActivity(AccountLink.manageIntent()) }) {
+                            Text("Open Goat Account")
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
