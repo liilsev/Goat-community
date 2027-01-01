@@ -34,17 +34,11 @@ sealed interface SsoTokenResult {
 }
 
 /**
- * Reads who is signed in from the Goat Account app's read-only ContentProvider
- * (content://com.goat.account.provider/account) and requests a short-lived Firebase
- * custom token via its signature-verified `sso_custom_token` call() method so Goat
- * Community signs in silently without asking for a password or account picker.
- *
- * Reading the provider requires com.goat.account.permission.READ_ACCOUNT, declared in
- * AndroidManifest.xml, and minting a token requires this APK to be signed with the
- * same signing key as Goat Account.
+ * Reads the active session from the installed Goat Account ContentProvider.
+ * Package and authority must match Goat Account's actual applicationId.
  */
 object AccountLink {
-    private const val ACCOUNT_PACKAGE = "com.goat.account"
+    private const val ACCOUNT_PACKAGE = "com.aistudio.goataccount.kzvqmr"
     private const val AUTHORITY = "$ACCOUNT_PACKAGE.provider"
     private const val METHOD_ISSUE_TOKEN = "sso_custom_token"
     private val ACCOUNT_URI: Uri = Uri.parse("content://$AUTHORITY/account")
@@ -52,7 +46,6 @@ object AccountLink {
     fun isInstalled(context: Context): Boolean =
         context.packageManager.resolveContentProvider(AUTHORITY, 0)?.packageName == ACCOUNT_PACKAGE
 
-    /** Goat Account has no launcher icon — other Goat apps open it this way. */
     fun manageIntent(): Intent = Intent("$ACCOUNT_PACKAGE.action.MANAGE")
         .setPackage(ACCOUNT_PACKAGE)
         .addCategory(Intent.CATEGORY_DEFAULT)
@@ -60,11 +53,6 @@ object AccountLink {
     fun canOpenManageScreen(context: Context): Boolean =
         manageIntent().resolveActivity(context.packageManager) != null
 
-    /**
-     * Returns the active linked account, `LinkedAccount(isActive = false)` when Goat Account
-     * responded with no active/permitted account (signed out or revoked), or `null` if the
-     * provider query itself failed transiently.
-     */
     suspend fun readOrNull(context: Context): LinkedAccount? = withContext(Dispatchers.IO) {
         if (!isInstalled(context)) return@withContext LinkedAccount(isActive = false)
         val cursor = runCatching {
@@ -88,10 +76,6 @@ object AccountLink {
     suspend fun read(context: Context): LinkedAccount =
         readOrNull(context) ?: LinkedAccount(isActive = false)
 
-    /**
-     * Asks Goat Account for a short-lived Firebase custom token for the currently signed-in user.
-     * Never throws; returns a typed [SsoTokenResult].
-     */
     suspend fun requestAuthToken(context: Context): SsoTokenResult = withContext(Dispatchers.IO) {
         if (!isInstalled(context)) return@withContext SsoTokenResult.Unavailable
         val bundle = runCatching {
