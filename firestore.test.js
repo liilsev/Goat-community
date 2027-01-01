@@ -1,4 +1,6 @@
 import process from "node:process";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 const {
   initializeTestEnvironment,
   assertFails,
