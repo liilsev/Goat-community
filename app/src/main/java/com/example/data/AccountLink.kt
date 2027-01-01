@@ -19,6 +19,7 @@ class LinkedAccount(
 sealed interface SsoTokenResult {
     data class Ready(
         val customToken: String,
+        val idToken: String,
         val uid: String,
         val email: String,
         val displayName: String,
@@ -103,8 +104,10 @@ object AccountLink {
                 val token = bundle.getString("custom_token").orEmpty()
                 val uid = bundle.getString("uid").orEmpty()
                 if (token.isNotBlank() && uid.isNotBlank()) {
+                    val idToken = bundle.getString("id_token").orEmpty()
                     SsoTokenResult.Ready(
                         customToken = token,
+                        idToken = idToken,
                         uid = uid,
                         email = bundle.getString("email").orEmpty(),
                         displayName = bundle.getString("display_name").orEmpty(),
