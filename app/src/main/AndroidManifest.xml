@@ -12,6 +12,7 @@
     <!-- Android 11+ package visibility so resolveContentProvider and the MANAGE intent see Goat Account -->
     <queries>
         <package android:name="com.goat.account" />
+        <package android:name="com.goat.appstore" />
         <provider android:authorities="com.goat.account.provider" />
         <intent>
             <action android:name="com.goat.account.action.MANAGE" />

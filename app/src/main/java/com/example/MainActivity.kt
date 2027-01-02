@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRailItem
@@ -116,6 +117,7 @@ import com.example.ui.members.MembersSearchScreen
 import com.example.ui.messages.DirectChatScreen
 import com.example.ui.messages.MessagesInboxScreen
 import com.example.ui.profile.ProfileScreen
+import com.example.ui.store.StoreFeedScreen
 import com.example.ui.theme.CapraTheme
 import com.example.ui.theme.LocalGlassTokens
 import com.google.firebase.Firebase
@@ -255,6 +257,7 @@ private fun CapraAuthenticatedApp(
     }
 
     var currentTab by remember { mutableStateOf(CapraTab.FEED) }
+    var showStoreFeed by remember { mutableStateOf(false) }
     var showCreatePhotoSheet by remember { mutableStateOf(false) }
     var editingPhotoPost by remember { mutableStateOf<PhotoPost?>(null) }
     var showCreateCareSheet by remember { mutableStateOf<CarePostType?>(null) }
@@ -377,12 +380,6 @@ private fun CapraAuthenticatedApp(
 
         val listTopPadding = statusBarTop + 82.dp
         val listBottomPadding = if (useRail) navBarBottom + 96.dp else navBarBottom + 162.dp
-        val feedContentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = listTopPadding,
-            bottom = listBottomPadding,
-        )
 
         // Recorded background + scrollable feed layer (blurred live underneath floating glass bars)
         Box(
@@ -408,20 +405,58 @@ private fun CapraAuthenticatedApp(
                 ) { tab ->
                     when (tab) {
                         CapraTab.FEED -> {
-                            PhotoFeedScreen(
-                                postsState = postsState,
-                                likedPostIds = likedPostIds,
-                                postReactions = postReactions,
-                                currentUserId = currentUserId,
-                                contentPadding = feedContentPadding,
-                                onSharePhotoClick = { showCreatePhotoSheet = true },
-                                onOpenPost = { viewModel.openPhotoComments(it.id) },
-                                onEditPost = { editingPhotoPost = it },
-                                onDeletePost = { viewModel.deletePhotoPost(it.id) },
-                                onToggleLike = { viewModel.togglePostLike(it) },
-                                onReact = { postId, reaction -> viewModel.reactToPost(postId, reaction) },
-                                onVisitAuthor = visitMember,
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = listTopPadding),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = !showStoreFeed,
+                                        onClick = { showStoreFeed = false },
+                                        label = { Text("Community") },
+                                    )
+                                    FilterChip(
+                                        selected = showStoreFeed,
+                                        onClick = { showStoreFeed = true },
+                                        label = { Text("Goat Store") },
+                                        modifier = Modifier.testTag("feed_goat_store"),
+                                    )
+                                }
+                                if (showStoreFeed) {
+                                    StoreFeedScreen(
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = listBottomPadding,
+                                        ),
+                                    )
+                                } else {
+                                    PhotoFeedScreen(
+                                        postsState = postsState,
+                                        likedPostIds = likedPostIds,
+                                        postReactions = postReactions,
+                                        currentUserId = currentUserId,
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = listBottomPadding,
+                                        ),
+                                        onSharePhotoClick = { showCreatePhotoSheet = true },
+                                        onOpenPost = { viewModel.openPhotoComments(it.id) },
+                                        onEditPost = { editingPhotoPost = it },
+                                        onDeletePost = { viewModel.deletePhotoPost(it.id) },
+                                        onToggleLike = { viewModel.togglePostLike(it) },
+                                        onReact = { postId, reaction -> viewModel.reactToPost(postId, reaction) },
+                                        onVisitAuthor = visitMember,
+                                    )
+                                }
+                            }
                         }
 
                         CapraTab.CARE -> {
@@ -595,7 +630,7 @@ private fun CapraAuthenticatedApp(
 
         // Floating Glass Action Button
         when (currentTab) {
-            CapraTab.FEED -> {
+            CapraTab.FEED -> if (!showStoreFeed) {
                 GlassActionFab(
                     icon = Icons.Rounded.AddPhotoAlternate,
                     label = stringResource(R.string.action_share_photo),
