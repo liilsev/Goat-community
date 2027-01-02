@@ -30,6 +30,8 @@ object SecureFiles {
     private const val VIDEO = "goatv:"
     /** What the pickers hand over for a video that still has to be uploaded. */
     private const val PICKED_VIDEO = "video:"
+    /** A finished recording that still has to be uploaded. */
+    private const val RECORDED_AUDIO = "audio:"
     const val MAX_VIDEO_BYTES = 90L * 1000 * 1000
 
     private lateinit var app: Context
@@ -43,6 +45,8 @@ object SecureFiles {
     fun isRef(value: String) = value.startsWith(PHOTO) || value.startsWith(VIDEO)
     fun isVideo(value: String) = value.startsWith(VIDEO) || value.startsWith(PICKED_VIDEO)
     fun pickedVideo(uri: Uri) = PICKED_VIDEO + uri
+    fun recordedAudio(file: File) = RECORDED_AUDIO + file.absolutePath
+    fun isRecording(value: String) = value.startsWith(RECORDED_AUDIO)
 
     /** True when the picked video is small enough to send. */
     fun videoFits(context: Context, uri: Uri): Boolean = runCatching {
@@ -57,6 +61,12 @@ object SecureFiles {
                 val uri = Uri.parse(payload.removePrefix(PICKED_VIDEO))
                 val input = app.contentResolver.openInputStream(uri) ?: error("Could not read the video.")
                 input.use { VIDEO + upload(it) }
+            }
+            payload.startsWith(RECORDED_AUDIO) -> {
+                val recording = File(payload.removePrefix(RECORDED_AUDIO))
+                val ref = recording.inputStream().use { PHOTO + upload(it) }
+                recording.delete()
+                ref
             }
             else -> PHOTO + upload(Base64.decode(payload, Base64.DEFAULT).inputStream())
         }

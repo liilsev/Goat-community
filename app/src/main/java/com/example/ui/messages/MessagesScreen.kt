@@ -362,7 +362,7 @@ fun DirectChatScreen(
             scope.launch {
                 voiceRecorder.stopAndEncode()
                     .onSuccess { clip ->
-                        onSendVoiceMessage(clip.audioBase64, clip.durationSec) {}
+                        onSendVoiceMessage(clip.audio, clip.durationSec) {}
                     }
                     .onFailure { err ->
                         showNotice(err.message ?: "Could not save voice note.")
@@ -386,16 +386,19 @@ fun DirectChatScreen(
             }
     }
 
+    // Android silences the microphone once the screen goes off, so keep it on while recording.
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(isRecording) {
+        view.keepScreenOn = isRecording
+        onDispose { view.keepScreenOn = false }
+    }
+
     // Live amplitude & elapsed timer ticker while recording
     LaunchedEffect(isRecording) {
         while (isRecording) {
             recordElapsedSec = voiceRecorder.elapsedSeconds()
             val amp = voiceRecorder.pollAmplitude()
             recordAmplitudes = recordAmplitudes.drop(1) + amp
-            if (recordElapsedSec >= com.example.data.MAX_VOICE_DURATION_SEC) {
-                stopAndSendVoice()
-                break
-            }
             kotlinx.coroutines.delay(140L)
         }
     }

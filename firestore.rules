@@ -953,7 +953,7 @@ service cloud.firestore {
                 !('audioBase64' in data)) ||
                (msgType == 'VOICE' &&
                 ('audioDurationSec' in data) && data.audioDurationSec is int &&
-                data.audioDurationSec >= 1 && data.audioDurationSec <= 600 &&
+                data.audioDurationSec >= 1 &&
                 chunkCount is int && chunkCount >= 0 && chunkCount <= 8 &&
                 !('imageBase64' in data) && (
                   (chunkCount == 0 &&

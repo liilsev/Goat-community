@@ -14,18 +14,15 @@ const val MAX_AUDIO_BASE64_LENGTH = 450_000
 const val VOICE_CHUNK_SIZE_CHARS = 400_000
 const val MAX_VOICE_CHUNKS = 8
 const val MAX_TOTAL_AUDIO_BASE64_LENGTH = VOICE_CHUNK_SIZE_CHARS * MAX_VOICE_CHUNKS
-const val MAX_VOICE_DURATION_SEC = 600 // 10 minutes
+// No time limit. This only keeps a recording within what the file server accepts (about 6 hours).
+private const val MAX_VOICE_BYTES = SecureFiles.MAX_VIDEO_BYTES
 
 data class RecordedVoiceClip(
-    val audioBase64: String,
+    val audio: String,
     val durationSec: Int,
 )
 
-/**
- * Records ultra-compact mono AAC/M4A voice notes (16 kHz, 16 kbps -> ~2 KB/s,
- * ~120 KB/min, ~1.2 MB for a full 10-minute recording) with automatic 24 kbps fallback
- * if a device encoder rejects the lower bitrate.
- */
+/** Records mono AAC/M4A voice notes, about 4 KB for each second. */
 class VoiceRecorder(context: Context) {
     private val appContext = context.applicationContext
     private var recorder: MediaRecorder? = null
@@ -39,8 +36,9 @@ class VoiceRecorder(context: Context) {
         return try {
             cancel()
             val file = File(appContext.cacheDir, "goat_voice_${System.currentTimeMillis()}.m4a")
-            val started = tryStartWithBitrate(file, bitrate = 16_000, sampleRate = 16_000)
-                || tryStartWithBitrate(file, bitrate = 24_000, sampleRate = 16_000)
+            // 44.1 kHz is what every phone's AAC encoder supports.
+            val started = tryStartWithBitrate(file, bitrate = 32_000, sampleRate = 44_100)
+                || tryStartWithBitrate(file, bitrate = 64_000, sampleRate = 44_100)
             if (!started) {
                 file.delete()
                 return Result.failure(IllegalStateException("Microphone encoder unavailable."))
@@ -70,7 +68,7 @@ class VoiceRecorder(context: Context) {
                 setAudioSamplingRate(sampleRate)
                 setAudioEncodingBitRate(bitrate)
                 setAudioChannels(1)
-                setMaxDuration(MAX_VOICE_DURATION_SEC * 1000)
+                setMaxFileSize(MAX_VOICE_BYTES)
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()
@@ -99,15 +97,14 @@ class VoiceRecorder(context: Context) {
         if (!isRecording) return 0
         return ((System.currentTimeMillis() - startTimeMs) / 1000L)
             .toInt()
-            .coerceIn(0, MAX_VOICE_DURATION_SEC)
+            .coerceAtLeast(0)
     }
 
     suspend fun stopAndEncode(): Result<RecordedVoiceClip> = withContext(Dispatchers.IO) {
         val file = outputFile
         val activeRecorder = recorder
-        val durationSec = ((System.currentTimeMillis() - startTimeMs) / 1000L)
-            .toInt()
-            .coerceIn(1, MAX_VOICE_DURATION_SEC)
+        val elapsedMs = System.currentTimeMillis() - startTimeMs
+        val durationSec = (elapsedMs / 1000L).toInt().coerceAtLeast(1)
 
         recorder = null
         isRecording = false
@@ -119,7 +116,13 @@ class VoiceRecorder(context: Context) {
             } catch (_: RuntimeException) {
                 file?.delete()
                 return@withContext Result.failure(
-                    IllegalStateException("Recording was too short. Hold or speak a moment longer.")
+                    IllegalStateException(
+                        if (elapsedMs < 1_000) {
+                            "Recording was too short. Speak a moment longer."
+                        } else {
+                            "This phone could not save the recording."
+                        }
+                    )
                 )
             } finally {
                 runCatching { activeRecorder?.reset() }
@@ -133,18 +136,10 @@ class VoiceRecorder(context: Context) {
                 )
             }
 
-            val bytes = file.readBytes()
-            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            if (base64.length !in 20..MAX_TOTAL_AUDIO_BASE64_LENGTH) {
-                return@withContext Result.failure(
-                    IllegalStateException("Voice note is too large. Keep it under 10 minutes.")
-                )
-            }
-            Result.success(RecordedVoiceClip(audioBase64 = base64, durationSec = durationSec))
+            // The file is handed on as it is: a long recording would not fit in memory as text.
+            Result.success(RecordedVoiceClip(audio = SecureFiles.recordedAudio(file), durationSec = durationSec))
         } catch (e: Exception) {
             Result.failure(e)
-        } finally {
-            file?.delete()
         }
     }
 
@@ -192,8 +187,10 @@ class VoicePlayer(context: Context) {
     ) {
         stop()
         try {
-            val file = cacheFileFor(messageId)
-            if (!audioBase64.isNullOrBlank()) {
+            // A downloaded voice note is played straight from its file.
+            val path = audioBase64?.takeIf { it.startsWith("file:") }?.removePrefix("file:")
+            val file = if (path != null) File(path) else cacheFileFor(messageId)
+            if (path == null && !audioBase64.isNullOrBlank()) {
                 val bytes = Base64.decode(audioBase64, Base64.DEFAULT)
                 if (bytes.isEmpty()) {
                     onError("Voice note data is empty.")

@@ -866,13 +866,8 @@ class CapraRepository(
                 ) {
                     "Please choose a valid picture to send."
                 }
-                DirectMessageType.VOICE -> {
-                    require(audioBase64.length in 20..MAX_TOTAL_AUDIO_BASE64_LENGTH) {
-                        "Voice note is too large. Keep it under 10 minutes."
-                    }
-                    require(audioDurationSec in 1..MAX_VOICE_DURATION_SEC) {
-                        "Voice note must be between 1 and 600 seconds."
-                    }
+                DirectMessageType.VOICE -> require(SecureFiles.isRecording(audioBase64) && audioDurationSec >= 1) {
+                    "No audio was captured. Please try again."
                 }
             }
             val convId = buildConversationId(uid, otherUserId)
@@ -997,9 +992,7 @@ class CapraRepository(
 
     suspend fun fetchVoiceAudioBase64(otherUserId: String, message: DirectMessage): Result<String> {
         if (SecureFiles.isRef(message.audioBase64)) {
-            return runCatching {
-                Base64.encodeToString(SecureFiles.open(message.audioBase64).readBytes(), Base64.NO_WRAP)
-            }
+            return runCatching { "file:" + SecureFiles.open(message.audioBase64).absolutePath }
         }
         if (message.audioBase64.isNotBlank()) return Result.success(message.audioBase64)
         if (message.audioChunkCount <= 0) {
