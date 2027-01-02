@@ -1,5 +1,11 @@
 package com.example
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.example.ui.components.MemberPhotos
+import com.example.data.ImageEncoder
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -265,6 +271,22 @@ private fun CapraAuthenticatedApp(
         val name = AccountLink.readProfile(context)?.displayName?.takeIf { it.isNotBlank() }
             ?: AccountLink.readOrNull(context)?.name
         if (!name.isNullOrBlank()) viewModel.adoptAccountName(name)
+    }
+
+    // Share the Goat Account picture; runs again after a name change so the card stays current.
+    LaunchedEffect(userProfile?.displayName) {
+        if (userProfile == null) return@LaunchedEffect
+        AccountLink.readProfile(context)?.avatar?.let(viewModel::publishAvatar)
+    }
+
+    LaunchedEffect(membersState) {
+        val members = (membersState as? UiState.Success)?.data ?: return@LaunchedEffect
+        MemberPhotos.byId = withContext(Dispatchers.Default) {
+            members.mapNotNull { member ->
+                val bytes = ImageEncoder.decodeBase64(member.avatarBase64) ?: return@mapNotNull null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { member.userId to it.asImageBitmap() }
+            }.toMap()
+        }
     }
 
     var currentTab by remember { mutableStateOf(CapraTab.FEED) }

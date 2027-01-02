@@ -364,7 +364,7 @@ private fun MemberDirectoryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MemberAvatar(name = member.displayName.ifBlank { "Goat Member" }, size = 50.dp)
+                MemberAvatar(name = member.displayName.ifBlank { "Goat Member" }, size = 50.dp, userId = member.userId)
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -543,6 +543,7 @@ fun MemberProfileVisitScreen(
                             MemberAvatar(
                                 name = member.displayName.ifBlank { "Goat Member" },
                                 size = 80.dp,
+                                userId = member.userId,
                             )
                             Text(
                                 text = member.displayName.ifBlank { "Goat Member" },

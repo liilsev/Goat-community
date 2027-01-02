@@ -148,7 +148,7 @@ fun CareTipDetailScreen(
                                     }
                                     .padding(vertical = 2.dp),
                             ) {
-                                MemberAvatar(name = tip.authorName, size = 38.dp)
+                                MemberAvatar(name = tip.authorName, size = 38.dp, userId = tip.authorId)
                                 Column {
                                     Text(tip.authorName, style = MaterialTheme.typography.titleSmall)
                                     Text(
@@ -260,6 +260,7 @@ fun CareTipDetailScreen(
                             items(repliesState.data, key = { it.id }) { reply ->
                                 CommentBubble(
                                     authorName = reply.authorName,
+                                    authorId = reply.authorId,
                                     text = reply.text,
                                     timeAgo = formatRelativeTime(reply.createdAt),
                                     canDelete = reply.authorId == currentUserId,

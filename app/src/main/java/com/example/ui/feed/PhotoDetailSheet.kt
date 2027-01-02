@@ -122,7 +122,7 @@ fun PhotoDetailScreen(
                                     }
                                     .padding(vertical = 2.dp),
                             ) {
-                                MemberAvatar(name = post.authorName, size = 42.dp)
+                                MemberAvatar(name = post.authorName, size = 42.dp, userId = post.authorId)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(post.authorName, style = MaterialTheme.typography.titleMedium)
@@ -239,6 +239,7 @@ fun PhotoDetailScreen(
                             items(commentsState.data, key = { it.id }) { comment ->
                                 CommentBubble(
                                     authorName = comment.authorName,
+                                    authorId = comment.authorId,
                                     text = comment.text,
                                     timeAgo = formatRelativeTime(comment.createdAt),
                                     canDelete = comment.authorId == currentUserId,
@@ -382,6 +383,7 @@ fun CommentBubble(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onVisitAuthor: (() -> Unit)? = null,
+    authorId: String = "",
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -390,6 +392,7 @@ fun CommentBubble(
     ) {
         MemberAvatar(
             name = authorName,
+            userId = authorId,
             size = 34.dp,
             modifier = if (onVisitAuthor != null) {
                 Modifier

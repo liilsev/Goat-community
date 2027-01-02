@@ -100,6 +100,7 @@ data class MemberProfile(
     val favoriteBreed: String = "", // Favorite Goat app
     val visibility: String = COMMUNITY_VISIBILITY,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+    val avatarBase64: String = "", // Small copy of the Goat Account picture
 )
 
 @Keep

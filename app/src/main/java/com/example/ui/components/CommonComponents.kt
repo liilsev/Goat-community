@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.Image
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -113,12 +117,27 @@ fun Base64PhotoImage(
     }
 }
 
+/** Members' pictures by user id, filled from the member directory. */
+object MemberPhotos {
+    var byId by mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
+}
+
 @Composable
 fun MemberAvatar(
     name: String,
     size: Dp = 40.dp,
     modifier: Modifier = Modifier,
+    userId: String = "",
 ) {
+    MemberPhotos.byId[userId]?.let { photo ->
+        Image(
+            bitmap = photo,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape),
+        )
+        return
+    }
     val initials = remember(name) {
         name.trim()
             .split(Regex("\\s+"))

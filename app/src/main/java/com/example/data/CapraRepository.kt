@@ -10,6 +10,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -130,7 +131,7 @@ class CapraRepository(
             )
             val batch = db.batch()
             batch.update(docRef, updates)
-            batch.set(publicCardRef, publicCard)
+            batch.set(publicCardRef, publicCard, SetOptions.merge())
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -158,8 +159,24 @@ class CapraRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         runCatching {
-            db.collection("member_profiles").document(uid).set(publicCard).await()
+            db.collection("member_profiles").document(uid).set(publicCard, SetOptions.merge()).await()
         }
+    }
+
+    /** Puts the member's picture on their public card, so others see it next to their posts. */
+    suspend fun publishAvatar(displayName: String, avatarBase64: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        db.collection("member_profiles").document(uid).set(
+            mapOf(
+                "userId" to uid,
+                "displayName" to safeName(displayName),
+                "avatarBase64" to avatarBase64,
+                "visibility" to COMMUNITY_VISIBILITY,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+            SetOptions.merge(),
+        ).await()
+        Unit
     }
 
     // --- Public Member Directory & Search ---

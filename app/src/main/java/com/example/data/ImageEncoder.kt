@@ -64,6 +64,14 @@ object ImageEncoder {
             }
         }
 
+    /** Shrinks a profile picture so it is cheap to keep on every member card. */
+    suspend fun encodeAvatar(picture: ByteArray): String? = withContext(Dispatchers.Default) {
+        val bitmap = BitmapFactory.decodeByteArray(picture, 0, picture.size) ?: return@withContext null
+        val output = ByteArrayOutputStream()
+        scaleDownIfNeeded(bitmap, 128).compress(Bitmap.CompressFormat.JPEG, 80, output)
+        Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+    }
+
     fun decodeBase64(base64: String): ByteArray? =
         try {
             if (base64.isBlank()) null else Base64.decode(base64, Base64.DEFAULT)

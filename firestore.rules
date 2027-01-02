@@ -832,6 +832,7 @@ service cloud.firestore {
              isOptionalBoundedString(data, 'farmName', 60) &&
              isOptionalBoundedString(data, 'bio', 240) &&
              isOptionalBoundedString(data, 'favoriteBreed', 40) &&
+             isOptionalBoundedString(data, 'avatarBase64', 60000) &&
              data.visibility == 'community' &&
              isValidTimestamp(data.updatedAt);
     }
@@ -985,14 +986,14 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'visibility', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'farmName', 'bio', 'favoriteBreed', 'visibility', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'farmName', 'bio', 'favoriteBreed', 'avatarBase64', 'visibility', 'updatedAt']) &&
                        isValidMemberProfile(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'farmName', 'bio', 'favoriteBreed', 'visibility', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'farmName', 'bio', 'favoriteBreed', 'avatarBase64', 'visibility', 'updatedAt']) &&
                        isValidMemberProfile(incoming());
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;

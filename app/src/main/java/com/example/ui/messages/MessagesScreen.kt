@@ -217,7 +217,7 @@ fun MessagesInboxScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                MemberAvatar(name = otherName, size = 48.dp)
+                                MemberAvatar(name = otherName, size = 48.dp, userId = conversation.otherUserId(currentUserId))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -484,7 +484,7 @@ fun DirectChatScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        MemberAvatar(name = target.displayName.ifBlank { "Goat Member" }, size = 56.dp)
+                                        MemberAvatar(name = target.displayName.ifBlank { "Goat Member" }, size = 56.dp, userId = target.userId)
                                         Text(
                                             text = "Say hi to ${target.displayName.ifBlank { "this member" }}!",
                                             style = MaterialTheme.typography.titleMedium,
@@ -630,7 +630,7 @@ fun DirectChatScreen(
                         .clickable(onClick = onVisitProfile)
                         .padding(vertical = 4.dp, horizontal = 4.dp),
                 ) {
-                    MemberAvatar(name = target.displayName.ifBlank { "Goat Member" }, size = 36.dp)
+                    MemberAvatar(name = target.displayName.ifBlank { "Goat Member" }, size = 36.dp, userId = target.userId)
                     Column {
                         Text(
                             text = target.displayName.ifBlank { "Goat Member" },

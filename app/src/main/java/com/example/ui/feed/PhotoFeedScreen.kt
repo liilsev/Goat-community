@@ -416,7 +416,7 @@ fun PhotoPostCard(
                         .clickable(enabled = !isAuthor, onClick = onVisitAuthor)
                         .padding(vertical = 2.dp),
                 ) {
-                    MemberAvatar(name = post.authorName, size = 40.dp)
+                    MemberAvatar(name = post.authorName, size = 40.dp, userId = post.authorId)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(

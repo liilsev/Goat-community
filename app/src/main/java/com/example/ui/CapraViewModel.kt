@@ -3,6 +3,7 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ImageEncoder
 import com.example.data.CapraRepository
 import com.example.data.CareCategory
 import com.example.data.CarePostType
@@ -400,6 +401,15 @@ class CapraViewModel(
                     _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not save profile."))
                 }
             _isSubmitting.value = false
+        }
+    }
+
+    fun publishAvatar(picture: ByteArray) {
+        val name = userProfile.value?.displayName ?: return
+        viewModelScope.launch {
+            val encoded = ImageEncoder.encodeAvatar(picture) ?: return@launch
+            repository.publishAvatar(name, encoded)
+                .onFailure { Log.w(TAG, "Could not share the profile picture", it) }
         }
     }
 
