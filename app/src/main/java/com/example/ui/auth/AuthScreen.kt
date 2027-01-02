@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,12 +36,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,20 +58,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.R
+import com.example.data.AccountLink
 import com.example.ui.components.GlassAmbientBackdrop
 import com.example.ui.components.LocalDrawableAsyncImage
 import com.example.ui.components.clearGlassCard
 import com.example.ui.theme.LocalGlassTokens
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
-import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -86,96 +81,54 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-fun attemptAutoSignIn(
-    context: Context,
-    credentialManager: CredentialManager,
-    onAuthSuccess: () -> Unit,
-    onUnauthenticated: () -> Unit,
-    scope: CoroutineScope,
-) {
-    if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
-        return
-    }
-    val activity = context.findActivity() ?: run {
-        onUnauthenticated()
-        return
-    }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
-    val googleIdOption = GetGoogleIdOption.Builder()
-        .setFilterByAuthorizedAccounts(true)
-        .setServerClientId(clientId)
-        .setAutoSelectEnabled(true)
-        .build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(googleIdOption)
-        .build()
-    scope.launch {
-        try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onUnauthenticated()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            onUnauthenticated()
-        }
-    }
+private sealed interface GoatConnectState {
+    data object Checking : GoatConnectState
+    data object NotInstalled : GoatConnectState
+    data object SignedOut : GoatConnectState
+    data object Revoked : GoatConnectState
+    data class SignatureMismatch(val message: String) : GoatConnectState
+    data class Unavailable(val message: String) : GoatConnectState
+    data object Connected : GoatConnectState
 }
 
-fun onGoogleSignInClicked(
-    context: Context,
-    credentialManager: CredentialManager,
-    onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {},
-) {
-    val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context.")
-        return
-    }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing.")
-        return
-    }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
-    scope.launch {
-        try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+/**
+ * Uses only the already-authenticated Goat Account app session. The provider checks
+ * the caller's signing certificate and Connected Apps revocation state before it
+ * returns a short-lived Firebase custom token. No Google picker or second login.
+ */
+private suspend fun connectWithGoatAccount(context: Context): GoatConnectState {
+    if (!AccountLink.isInstalled(context)) return GoatConnectState.NotInstalled
+
+    return when (val result = AccountLink.requestAuthToken(context)) {
+        is com.example.data.SsoTokenResult.Ready -> try {
+            val signedIn = Firebase.auth.signInWithCustomToken(result.customToken).await()
+            if (signedIn.user?.uid == result.uid) {
+                GoatConnectState.Connected
             } else {
-                onAuthError("Unexpected credential type returned.")
+                Firebase.auth.signOut()
+                GoatConnectState.Unavailable("Goat Account returned a different account identity. Please retry.")
             }
-        } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            Log.w("Auth", "Goat Account SSO sign-in failed: ${e.message}")
+            GoatConnectState.Unavailable(e.message ?: "Could not connect to Goat Account.")
         }
+        com.example.data.SsoTokenResult.SignedOut -> GoatConnectState.SignedOut
+        com.example.data.SsoTokenResult.Revoked -> GoatConnectState.Revoked
+        is com.example.data.SsoTokenResult.SignatureMismatch ->
+            GoatConnectState.SignatureMismatch(result.message)
+        com.example.data.SsoTokenResult.Unavailable ->
+            GoatConnectState.Unavailable("Goat Account isn't available. Open Goat Account and retry.")
+        is com.example.data.SsoTokenResult.Error ->
+            GoatConnectState.Unavailable(result.message)
     }
 }
+
+fun openGoatAccount(context: Context): Boolean = runCatching {
+    context.startActivity(AccountLink.manageIntent())
+    true
+}.getOrDefault(false)
 
 fun signOutFromCapra(
     credentialManager: CredentialManager,
@@ -201,24 +154,31 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var isAutoChecking by remember { mutableStateOf(true) }
-    var isSigningIn by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var connectState by remember { mutableStateOf<GoatConnectState>(GoatConnectState.Checking) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var checkTrigger by remember { mutableIntStateOf(0) }
+    var shouldRecheckOnResume by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isAutoChecking = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = { isAutoChecking = false },
-            scope = scope,
-        )
+    LaunchedEffect(checkTrigger) {
+        connectState = GoatConnectState.Checking
+        actionError = null
+        val result = connectWithGoatAccount(context)
+        connectState = result
+        if (result == GoatConnectState.Connected) {
+            onAuthSuccess()
+        }
+    }
+
+    // Re-check automatically when returning from the Goat Account app after signing in or enabling access.
+    LifecycleResumeEffect(Unit) {
+        if (shouldRecheckOnResume) {
+            checkTrigger++
+        }
+        onPauseOrDispose {
+            shouldRecheckOnResume = true
+        }
     }
 
     val tokens = LocalGlassTokens.current
@@ -232,192 +192,301 @@ fun AuthScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center,
         ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // Sleek overlapping hero artwork + rounded glass-rimmed brand emblem
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    LocalDrawableAsyncImage(
-                        resId = R.drawable.img_goat_hub_hero_1798720983028,
-                        contentDescription = stringResource(R.string.cd_hero_pasture),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 10f)
-                            .clip(RoundedCornerShape(28.dp))
-                            .border(
-                                1.2.dp,
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        tokens.specularBorderTop,
-                                        tokens.specularBorderMid,
-                                        tokens.specularBorderBottom,
-                                    )
-                                ),
-                                RoundedCornerShape(28.dp),
-                            ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .size(70.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(2.5.dp, tokens.specularBorderTop, RoundedCornerShape(20.dp)),
-                    ) {
-                        LocalDrawableAsyncImage(
-                            resId = R.drawable.img_goat_hub_icon_1798720981055,
-                            contentDescription = stringResource(R.string.cd_app_logo),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Text(
-                    text = stringResource(R.string.sign_in_headline),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center,
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = stringResource(R.string.sign_in_subtitle),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clearGlassCard(shape = RoundedCornerShape(24.dp)),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        FeatureRow(
-                            icon = Icons.Rounded.PhotoCamera,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            bg = MaterialTheme.colorScheme.secondaryContainer,
-                            title = "App Feed & Screenshots",
-                            subtitle = "Show off setups from Goated TV, Keyboard & Browser.",
-                        )
-                        FeatureRow(
-                            icon = Icons.Rounded.MenuBook,
-                            tint = MaterialTheme.colorScheme.primary,
-                            bg = MaterialTheme.colorScheme.primaryContainer,
-                            title = "Tips, Guides & Updates",
-                            subtitle = "Browse guides for every app in the Goat suite.",
-                        )
-                        FeatureRow(
-                            icon = Icons.Rounded.Forum,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            bg = MaterialTheme.colorScheme.tertiaryContainer,
-                            title = "Q&A & Feature Ideas",
-                            subtitle = "Ask questions and help shape what launches next.",
-                        )
-                    }
-                }
-            }
-
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp),
+                    .widthIn(max = 460.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        LocalDrawableAsyncImage(
+                            resId = R.drawable.img_goat_hub_hero_1798720983028,
+                            contentDescription = stringResource(R.string.cd_hero_pasture),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 10f)
+                                .clip(RoundedCornerShape(28.dp))
+                                .border(
+                                    1.2.dp,
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            tokens.specularBorderTop,
+                                            tokens.specularBorderMid,
+                                            tokens.specularBorderBottom,
+                                        ),
+                                    ),
+                                    RoundedCornerShape(28.dp),
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .size(70.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .border(2.5.dp, tokens.specularBorderTop, RoundedCornerShape(20.dp)),
+                        ) {
+                            LocalDrawableAsyncImage(
+                                resId = R.drawable.img_goat_hub_icon_1798720981055,
+                                contentDescription = stringResource(R.string.cd_app_logo),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Text(
+                        text = stringResource(R.string.sign_in_headline),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = stringResource(R.string.sign_in_subtitle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 12.dp),
+                            .clearGlassCard(shape = RoundedCornerShape(24.dp)),
                     ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            textAlign = TextAlign.Center,
-                        )
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            FeatureRow(
+                                icon = Icons.Rounded.PhotoCamera,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                bg = MaterialTheme.colorScheme.secondaryContainer,
+                                title = "App Feed & Screenshots",
+                                subtitle = "Show off setups from Goated TV, Keyboard & Browser.",
+                            )
+                            FeatureRow(
+                                icon = Icons.Rounded.MenuBook,
+                                tint = MaterialTheme.colorScheme.primary,
+                                bg = MaterialTheme.colorScheme.primaryContainer,
+                                title = "Tips, Guides & Updates",
+                                subtitle = "Browse guides for every app in the Goat suite.",
+                            )
+                            FeatureRow(
+                                icon = Icons.Rounded.Forum,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                bg = MaterialTheme.colorScheme.tertiaryContainer,
+                                title = "Q&A & Feature Ideas",
+                                subtitle = "Ask questions and help shape what launches next.",
+                            )
+                        }
                     }
                 }
 
-                Button(
-                    onClick = {
-                        errorMessage = null
-                        isSigningIn = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isSigningIn = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isSigningIn = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isSigningIn = false
-                            },
-                        )
-                    },
-                    enabled = !isSigningIn && !isAutoChecking,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("google_sign_in_button"),
+                        .padding(top = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (isSigningIn || isAutoChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (isAutoChecking) "Checking account..." else "Signing in...",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.sign_in_with_google),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    val bannerMessage = actionError ?: when (val s = connectState) {
+                        is GoatConnectState.SignatureMismatch -> s.message
+                        is GoatConnectState.Unavailable -> s.message
+                        else -> null
                     }
+                    if (!bannerMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                        ) {
+                            Text(
+                                text = bannerMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    val openAccountClick = {
+                        actionError = null
+                        if (!openGoatAccount(context)) {
+                            actionError = "Could not open Goat Account on this device."
+                        }
+                    }
+
+                    when (connectState) {
+                        GoatConnectState.Checking,
+                        GoatConnectState.Connected,
+                        -> {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("goat_account_connecting"),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text("Connecting with Goat Account...", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        GoatConnectState.NotInstalled -> {
+                            Text(
+                                text = "Goat Community connects only through the Goat Account app. " +
+                                    "Install it, sign in there, then come back — no password needed here.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = { checkTrigger++ },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("goat_account_retry_button"),
+                            ) {
+                                Text(
+                                    text = "I installed it — Retry",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+
+                        GoatConnectState.SignedOut -> {
+                            Text(
+                                text = "No account is signed in on Goat Account yet. " +
+                                    "Connect your account there and Goat Community will sign in automatically.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = openAccountClick,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("open_goat_account_button"),
+                            ) {
+                                Text(
+                                    text = "Open Goat Account",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = { checkTrigger++ }) {
+                                Text("I signed in — Retry")
+                            }
+                        }
+
+                        GoatConnectState.Revoked -> {
+                            Text(
+                                text = "Access for Goat Community is turned off in Goat Account. " +
+                                    "Re-enable it under Connected Apps to auto-connect again.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = openAccountClick,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("open_goat_account_button"),
+                            ) {
+                                Text(
+                                    text = "Open Goat Account",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = { checkTrigger++ }) {
+                                Text("Retry")
+                            }
+                        }
+
+                        is GoatConnectState.SignatureMismatch,
+                        is GoatConnectState.Unavailable,
+                        -> {
+                            Button(
+                                onClick = { checkTrigger++ },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("goat_account_retry_button"),
+                            ) {
+                                Text(
+                                    text = "Retry Connection",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = openAccountClick) {
+                                Text("Open Goat Account")
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Powered by your connected Goat Account — no separate password required.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Only your chosen display name is shown to the community.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
             }
-        }
         }
     }
 }

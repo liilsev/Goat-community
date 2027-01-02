@@ -545,7 +545,7 @@ fun CareTipCard(
                         )
                         .padding(vertical = 2.dp),
                 ) {
-                    MemberAvatar(name = tip.authorName, size = 28.dp)
+                    MemberAvatar(name = tip.authorName, size = 28.dp, userId = tip.authorId)
                     Column {
                         Text(
                             text = tip.authorName,

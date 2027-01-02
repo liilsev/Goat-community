@@ -1,0 +1,171 @@
+{
+  "project_info": {
+    "project_number": "766344438327",
+    "project_id": "coated-tv",
+    "storage_bucket": "coated-tv.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766344438327:android:3de5a823d3b3ba64ccd5b2",
+        "android_client_info": {
+          "package_name": "com.goat.account"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766344438327-kb8mi0kg1aidsrs6r036ttf6r24h187v.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.goat.account",
+            "certificate_hash": "50b32866857fa6edc470ea19cd748e041a52c000"
+          }
+        },
+        {
+          "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCU1fS8tVUbHhS8yxY2dCU-QSEtjxZ-mJg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766344438327:android:8caabbc12ec420a3ccd5b2",
+        "android_client_info": {
+          "package_name": "com.goat.appstore"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766344438327-36qevvoh2deuo1kvgheaim5153t3cntp.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.goat.appstore",
+            "certificate_hash": "50b32866857fa6edc470ea19cd748e041a52c000"
+          }
+        },
+        {
+          "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCU1fS8tVUbHhS8yxY2dCU-QSEtjxZ-mJg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766344438327:android:2ef350bf869c942eccd5b2",
+        "android_client_info": {
+          "package_name": "com.goat.browser"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCU1fS8tVUbHhS8yxY2dCU-QSEtjxZ-mJg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766344438327:android:ada778dc6d215dfbccd5b2",
+        "android_client_info": {
+          "package_name": "com.goat.community"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCU1fS8tVUbHhS8yxY2dCU-QSEtjxZ-mJg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766344438327:android:a62de84494ef6947ccd5b2",
+        "android_client_info": {
+          "package_name": "com.goated.tv"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCU1fS8tVUbHhS8yxY2dCU-QSEtjxZ-mJg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766344438327-5t1phmrld3f7v63rk8ql0rs2ie9q04mf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

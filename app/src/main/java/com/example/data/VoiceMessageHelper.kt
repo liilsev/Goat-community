@@ -1,9 +1,17 @@
 package com.example.data
 
+import kotlin.math.abs
+import kotlin.concurrent.thread
+import java.nio.ByteOrder
+import java.nio.ByteBuffer
+import java.io.RandomAccessFile
+import java.io.FileOutputStream
+import android.media.AudioRecord
+import android.media.AudioFormat
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.MediaRecorder
-import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,153 +22,152 @@ const val MAX_AUDIO_BASE64_LENGTH = 450_000
 const val VOICE_CHUNK_SIZE_CHARS = 400_000
 const val MAX_VOICE_CHUNKS = 8
 const val MAX_TOTAL_AUDIO_BASE64_LENGTH = VOICE_CHUNK_SIZE_CHARS * MAX_VOICE_CHUNKS
-const val MAX_VOICE_DURATION_SEC = 600 // 10 minutes
 
 data class RecordedVoiceClip(
-    val audioBase64: String,
+    val audio: String,
     val durationSec: Int,
 )
 
 /**
- * Records ultra-compact mono AAC/M4A voice notes (16 kHz, 16 kbps -> ~2 KB/s,
- * ~120 KB/min, ~1.2 MB for a full 10-minute recording) with automatic 24 kbps fallback
- * if a device encoder rejects the lower bitrate.
+ * Records voice notes as 16 kHz mono WAV straight from the microphone, about 32 KB a second.
+ * No audio encoder is involved, because MediaRecorder failed to save on some phones.
  */
 class VoiceRecorder(context: Context) {
     private val appContext = context.applicationContext
-    private var recorder: MediaRecorder? = null
+    private var recorder: AudioRecord? = null
+    private var reader: Thread? = null
     private var outputFile: File? = null
     private var startTimeMs: Long = 0L
+    @Volatile private var running = false
+    @Volatile private var level = 0
+    @Volatile private var loudest = 0
 
     var isRecording: Boolean = false
         private set
 
+    @SuppressLint("MissingPermission") // The chat screen asks before calling this.
     fun start(): Result<Unit> {
         return try {
             cancel()
-            val file = File(appContext.cacheDir, "goat_voice_${System.currentTimeMillis()}.m4a")
-            val started = tryStartWithBitrate(file, bitrate = 16_000, sampleRate = 16_000)
-                || tryStartWithBitrate(file, bitrate = 24_000, sampleRate = 16_000)
-            if (!started) {
-                file.delete()
-                return Result.failure(IllegalStateException("Microphone encoder unavailable."))
+            val smallest = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
+            val size = maxOf(smallest * 2, 8_192)
+            val microphone = AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE, CHANNEL, ENCODING, size)
+            if (microphone.state != AudioRecord.STATE_INITIALIZED) {
+                microphone.release()
+                return Result.failure(IllegalStateException("Microphone unavailable."))
             }
+            recorder = microphone
+            microphone.startRecording()
+            check(microphone.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone is busy." }
+            val file = File(appContext.cacheDir, "goat_voice_${System.currentTimeMillis()}.wav")
             outputFile = file
+            loudest = 0
+            level = 0
+            running = true
+            reader = thread(name = "goat-voice") {
+                runCatching {
+                    FileOutputStream(file).use { out ->
+                        out.write(ByteArray(HEADER_BYTES)) // Filled in when the length is known.
+                        val buffer = ByteArray(size)
+                        while (running) {
+                            val read = microphone.read(buffer, 0, buffer.size)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            var peak = 0
+                            for (i in 0 until read - 1 step 2) {
+                                val sample = (buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)
+                                peak = maxOf(peak, abs(sample))
+                            }
+                            level = peak
+                            loudest = maxOf(loudest, peak)
+                        }
+                    }
+                }
+            }
             startTimeMs = System.currentTimeMillis()
             isRecording = true
             Result.success(Unit)
         } catch (e: Exception) {
-            cleanupFiles()
+            cancel()
             Result.failure(e)
-        }
-    }
-
-    private fun tryStartWithBitrate(file: File, bitrate: Int, sampleRate: Int): Boolean {
-        val candidate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(appContext)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
-        }
-        return try {
-            candidate.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(sampleRate)
-                setAudioEncodingBitRate(bitrate)
-                setAudioChannels(1)
-                setMaxDuration(MAX_VOICE_DURATION_SEC * 1000)
-                setOutputFile(file.absolutePath)
-                prepare()
-                start()
-            }
-            recorder = candidate
-            true
-        } catch (_: Exception) {
-            runCatching { candidate.reset() }
-            runCatching { candidate.release() }
-            false
         }
     }
 
     /** Normalized microphone level between 0f and 1f for live waveform animation. */
-    fun pollAmplitude(): Float {
-        if (!isRecording) return 0f
-        return try {
-            val amp = recorder?.maxAmplitude ?: 0
-            (amp / 18_000f).coerceIn(0.08f, 1f)
-        } catch (_: Exception) {
-            0.08f
-        }
-    }
+    fun pollAmplitude(): Float = if (isRecording) (level / 18_000f).coerceIn(0.08f, 1f) else 0f
 
     fun elapsedSeconds(): Int {
         if (!isRecording) return 0
-        return ((System.currentTimeMillis() - startTimeMs) / 1000L)
-            .toInt()
-            .coerceIn(0, MAX_VOICE_DURATION_SEC)
+        return ((System.currentTimeMillis() - startTimeMs) / 1000L).toInt().coerceAtLeast(0)
     }
 
     suspend fun stopAndEncode(): Result<RecordedVoiceClip> = withContext(Dispatchers.IO) {
         val file = outputFile
-        val activeRecorder = recorder
-        val durationSec = ((System.currentTimeMillis() - startTimeMs) / 1000L)
-            .toInt()
-            .coerceIn(1, MAX_VOICE_DURATION_SEC)
-
-        recorder = null
-        isRecording = false
+        val durationSec = ((System.currentTimeMillis() - startTimeMs) / 1000L).toInt().coerceAtLeast(1)
         outputFile = null
-
+        stopMicrophone()
         try {
-            try {
-                activeRecorder?.stop()
-            } catch (_: RuntimeException) {
-                file?.delete()
-                return@withContext Result.failure(
-                    IllegalStateException("Recording was too short. Hold or speak a moment longer.")
-                )
-            } finally {
-                runCatching { activeRecorder?.reset() }
-                runCatching { activeRecorder?.release() }
+            val sound = (file?.length() ?: 0L) - HEADER_BYTES
+            when {
+                file == null || sound < SAMPLE_RATE / 2 -> {
+                    file?.delete()
+                    Result.failure(IllegalStateException("Recording was too short. Speak a moment longer."))
+                }
+                // Android hands out pure silence when the microphone is blocked or taken.
+                loudest == 0 -> {
+                    file.delete()
+                    Result.failure(
+                        IllegalStateException("The microphone gave no sound. Another app may be using it.")
+                    )
+                }
+                else -> {
+                    RandomAccessFile(file, "rw").use { it.write(wavHeader(sound.toInt())) }
+                    Result.success(RecordedVoiceClip(SecureFiles.recordedAudio(file), durationSec))
+                }
             }
-
-            if (file == null || !file.exists() || file.length() < 64L) {
-                file?.delete()
-                return@withContext Result.failure(
-                    IllegalStateException("No audio was captured. Please try again.")
-                )
-            }
-
-            val bytes = file.readBytes()
-            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            if (base64.length !in 20..MAX_TOTAL_AUDIO_BASE64_LENGTH) {
-                return@withContext Result.failure(
-                    IllegalStateException("Voice note is too large. Keep it under 10 minutes.")
-                )
-            }
-            Result.success(RecordedVoiceClip(audioBase64 = base64, durationSec = durationSec))
         } catch (e: Exception) {
             Result.failure(e)
-        } finally {
-            file?.delete()
         }
     }
 
     fun cancel() {
-        val activeRecorder = recorder
-        recorder = null
-        isRecording = false
-        runCatching { activeRecorder?.stop() }
-        runCatching { activeRecorder?.reset() }
-        runCatching { activeRecorder?.release() }
-        cleanupFiles()
-    }
-
-    private fun cleanupFiles() {
+        stopMicrophone()
         outputFile?.delete()
         outputFile = null
+    }
+
+    private fun stopMicrophone() {
+        running = false
+        isRecording = false
+        val microphone = recorder
+        recorder = null
+        runCatching { microphone?.stop() }
+        runCatching { reader?.join(2_000) }
+        reader = null
+        runCatching { microphone?.release() }
+    }
+
+    private fun wavHeader(sound: Int): ByteArray = ByteBuffer.allocate(HEADER_BYTES)
+        .order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".toByteArray())
+        .putInt(sound + HEADER_BYTES - 8)
+        .put("WAVEfmt ".toByteArray())
+        .putInt(16)
+        .putShort(1) // PCM
+        .putShort(1) // mono
+        .putInt(SAMPLE_RATE)
+        .putInt(SAMPLE_RATE * 2)
+        .putShort(2)
+        .putShort(16)
+        .put("data".toByteArray())
+        .putInt(sound)
+        .array()
+
+    private companion object {
+        const val SAMPLE_RATE = 16_000
+        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
+        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
+        const val HEADER_BYTES = 44
     }
 }
 
@@ -192,8 +199,10 @@ class VoicePlayer(context: Context) {
     ) {
         stop()
         try {
-            val file = cacheFileFor(messageId)
-            if (!audioBase64.isNullOrBlank()) {
+            // A downloaded voice note is played straight from its file.
+            val path = audioBase64?.takeIf { it.startsWith("file:") }?.removePrefix("file:")
+            val file = if (path != null) File(path) else cacheFileFor(messageId)
+            if (path == null && !audioBase64.isNullOrBlank()) {
                 val bytes = Base64.decode(audioBase64, Base64.DEFAULT)
                 if (bytes.isEmpty()) {
                     onError("Voice note data is empty.")

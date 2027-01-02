@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.layout.fillMaxSize
+import com.example.data.MediaRef
+import com.example.data.SecureFiles
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.Image
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -86,10 +94,38 @@ fun Base64PhotoImage(
     cacheKey: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
+    contentScale: ContentScale = ContentScale.Fit,
 ) {
-    val bytes = remember(cacheKey, base64.length) {
-        ImageEncoder.decodeBase64(base64)
+    val items = MediaRef.items(base64)
+    // A small preview of a post shows its first item and how many more there are.
+    if (items.size > 1) {
+        Box(modifier = modifier) {
+            Base64PhotoImage(items[0], "$cacheKey/0", contentDescription, Modifier.fillMaxSize(), contentScale)
+            Text(
+                text = "+${items.size - 1}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        return
+    }
+    if (SecureFiles.isVideo(base64)) {
+        VideoTile(ref = base64, modifier = modifier)
+        return
+    }
+    val bytes: Any? = when {
+        // Files and picked items go to the image loader as they are, which scales them to fit.
+        SecureFiles.isRef(base64) -> produceState<Any?>(null, base64) {
+            value = runCatching { SecureFiles.open(base64) }.getOrNull()
+        }.value
+        SecureFiles.isPicked(base64) -> SecureFiles.pickedUri(base64)
+        else -> remember(cacheKey, base64.length) { ImageEncoder.decodeBase64(base64) }
     }
     if (bytes != null) {
         AsyncImage(
@@ -113,12 +149,30 @@ fun Base64PhotoImage(
     }
 }
 
+/** Members' pictures by user id, filled from the member directory. */
+object MemberPhotos {
+    var byId by mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
+    /** The signed-in member's id and picture, straight from Goat Account. */
+    var mine by mutableStateOf<Pair<String, ImageBitmap>?>(null)
+}
+
 @Composable
 fun MemberAvatar(
     name: String,
     size: Dp = 40.dp,
     modifier: Modifier = Modifier,
+    userId: String = "",
 ) {
+    val own = MemberPhotos.mine?.takeIf { it.first == userId }?.second
+    (own ?: MemberPhotos.byId[userId])?.let { photo ->
+        Image(
+            bitmap = photo,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape),
+        )
+        return
+    }
     val initials = remember(name) {
         name.trim()
             .split(Regex("\\s+"))

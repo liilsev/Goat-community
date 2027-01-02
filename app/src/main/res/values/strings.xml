@@ -5,6 +5,7 @@
     <string name="sign_in_subtitle">The community home for Goat App Store, Goated TV, Goat Keyboard, Goat Browser, and every app in the ecosystem.</string>
     <string name="sign_in_with_google">Sign in with Google</string>
     <string name="sign_out">Sign out</string>
+    <string name="manage_goat_account">Manage in Goat Account</string>
     <string name="tab_feed">Feed</string>
     <string name="tab_care">Hub</string>
     <string name="tab_search">Search</string>

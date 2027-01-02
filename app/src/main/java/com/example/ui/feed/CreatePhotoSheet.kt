@@ -1,5 +1,6 @@
 package com.example.ui.feed
 
+import com.example.data.SecureFiles
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,12 +57,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.GOAT_ECOSYSTEM_APPS
-import com.example.data.ImageEncoder
 import com.example.data.POST_TAG_CHIPS
 import com.example.data.PhotoPost
 import com.example.ui.components.Base64PhotoImage
 import com.example.ui.theme.LocalGlassTokens
-import kotlinx.coroutines.launch
+
+private const val MAX_ITEMS = 20
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,30 +72,18 @@ fun CreatePhotoSheet(
     onPublish: (appName: String, tag: String, caption: String, photoBase64: String) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var encodedPhoto by remember { mutableStateOf<String?>(null) }
-    var isEncoding by remember { mutableStateOf(false) }
-    var photoError by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedApp by remember { mutableStateOf(GOAT_ECOSYSTEM_APPS.first()) }
     var customTag by remember { mutableStateOf("Showcase") }
     var caption by remember { mutableStateOf("") }
 
     val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            photoError = null
-            isEncoding = true
-            scope.launch {
-                ImageEncoder.encodeUriToBase64(context, uri)
-                    .onSuccess { encodedPhoto = it }
-                    .onFailure { e ->
-                        photoError = e.localizedMessage ?: "Could not load selected image."
-                    }
-                isEncoding = false
-            }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_ITEMS),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            picked = (picked + uris.map { SecureFiles.picked(context, it) }).distinct().take(MAX_ITEMS)
         }
     }
 
@@ -129,99 +118,45 @@ fun CreatePhotoSheet(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(4f / 3f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(
-                        1.5.dp,
-                        if (encodedPhoto == null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                        RoundedCornerShape(20.dp),
-                    )
-                    .clickable(enabled = !isEncoding && !isSubmitting) {
-                        pickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }
-                    .testTag("pick_photo_button"),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    isEncoding -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Preparing image...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    encodedPhoto != null -> {
-                        Base64PhotoImage(
-                            base64 = encodedPhoto.orEmpty(),
-                            cacheKey = "draft_${encodedPhoto.hashCode()}",
-                            contentDescription = stringResource(R.string.cd_goat_photo),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            if (picked.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    picked.forEach { item ->
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp),
+                                .size(140.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer),
                         ) {
-                            Text(
-                                text = "Change image",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            Base64PhotoImage(
+                                base64 = item,
+                                cacheKey = item,
+                                contentDescription = stringResource(R.string.cd_goat_photo),
+                                modifier = Modifier.fillMaxSize(),
                             )
-                        }
-                    }
-
-                    else -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center,
+                            IconButton(
+                                onClick = { picked = picked - item },
+                                modifier = Modifier.align(Alignment.TopEnd),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AddPhotoAlternate,
-                                    contentDescription = stringResource(R.string.cd_pick_photo),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(28.dp),
-                                )
+                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_remove_picture))
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Add a screenshot or image",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "App previews, themes, setups & launches",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
             }
 
-            if (!photoError.isNullOrBlank()) {
-                Text(
-                    text = photoError.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            Button(
+                onClick = {
+                    pickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
+                enabled = picked.size < MAX_ITEMS,
+                modifier = Modifier.fillMaxWidth().testTag("pick_photo_button"),
+            ) {
+                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = stringResource(R.string.cd_pick_photo))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (picked.isEmpty()) "Add photos or videos" else "Add more (${picked.size})")
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -292,12 +227,11 @@ fun CreatePhotoSheet(
                     .testTag("photo_caption_input"),
             )
 
-            val canPost = encodedPhoto != null && caption.trim().isNotEmpty() && !isSubmitting && !isEncoding
+            val canPost = picked.isNotEmpty() && caption.trim().isNotEmpty() && !isSubmitting
 
             Button(
                 onClick = {
-                    val photo = encodedPhoto ?: return@Button
-                    onPublish(selectedApp, customTag, caption, photo)
+                    onPublish(selectedApp, customTag, caption, picked.joinToString("|"))
                 },
                 enabled = canPost,
                 shape = RoundedCornerShape(16.dp),

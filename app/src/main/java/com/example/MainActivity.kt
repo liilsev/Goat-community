@@ -1,6 +1,25 @@
 package com.example
 
+import com.example.media.Uploads
+import kotlinx.coroutines.launch
+import com.example.data.HiddenMessages
+import com.example.data.SecureFiles
+import com.example.notify.MessageAlerts
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Badge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.content.Intent
+import android.Manifest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.example.ui.components.MemberPhotos
+import com.example.data.ImageEncoder
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -49,6 +68,7 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRailItem
@@ -80,10 +100,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.AccountLink
 import com.example.data.CapraRepository
 import com.example.data.CarePostType
 import com.example.data.CareTip
@@ -93,6 +115,7 @@ import com.example.data.PhotoPost
 import com.example.data.UiState
 import com.example.ui.CapraViewModel
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.openGoatAccount
 import com.example.ui.auth.signOutFromCapra
 import com.example.ui.care.CareTipDetailScreen
 import com.example.ui.care.CareTipsScreen
@@ -113,6 +136,7 @@ import com.example.ui.members.MembersSearchScreen
 import com.example.ui.messages.DirectChatScreen
 import com.example.ui.messages.MessagesInboxScreen
 import com.example.ui.profile.ProfileScreen
+import com.example.ui.store.StoreFeedScreen
 import com.example.ui.theme.CapraTheme
 import com.example.ui.theme.LocalGlassTokens
 import com.google.firebase.Firebase
@@ -137,10 +161,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        SecureFiles.init(this)
+        Uploads.init(this)
+        HiddenMessages.load(this)
+        if (savedInstanceState == null) readNotificationTap(intent)
         setContent {
             CapraTheme {
                 AppContent()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readNotificationTap(intent)
+    }
+
+    private fun readNotificationTap(intent: Intent?) {
+        if (intent?.getBooleanExtra(MessageAlerts.EXTRA_OPEN_CHATS, false) == true) {
+            MessageAlerts.openChatsRequested = true
         }
     }
 }
@@ -159,8 +198,43 @@ fun AppContent() {
 
     val user = currentUser
     if (user == null) {
+        val signedOutContext = LocalContext.current
+        LaunchedEffect(Unit) {
+            MessageAlerts.stop(signedOutContext)
+            SecureFiles.clearCache()
+        }
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val credentialManager = remember(context) { CredentialManager.create(context) }
+        var verifyTrigger by remember { mutableStateOf(0) }
+        var shouldRecheckOnResume by remember { mutableStateOf(false) }
+
+        LaunchedEffect(user.uid, verifyTrigger) {
+            if (!AccountLink.isInstalled(context)) {
+                signOutFromCapra(credentialManager = credentialManager, scope = scope)
+                return@LaunchedEffect
+            }
+            val linked = AccountLink.readOrNull(context) ?: return@LaunchedEffect
+            val emailMismatch = linked.isActive &&
+                linked.email.isNotBlank() &&
+                !user.email.isNullOrBlank() &&
+                !linked.email.equals(user.email, ignoreCase = true)
+            if (!linked.isActive || emailMismatch) {
+                signOutFromCapra(credentialManager = credentialManager, scope = scope)
+            }
+        }
+
+        LifecycleResumeEffect(user.uid) {
+            if (shouldRecheckOnResume) {
+                verifyTrigger++
+            }
+            onPauseOrDispose {
+                shouldRecheckOnResume = true
+            }
+        }
+
         key(user.uid) {
             CapraAuthenticatedApp(
                 currentUserId = user.uid,
@@ -217,16 +291,77 @@ private fun CapraAuthenticatedApp(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            // A toast, because a snackbar is hidden behind open bottom sheets such as the post editor.
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Sign-in carries no name, so members were listed as "Goat Member" and couldn't be searched.
+    val needsName = userProfile?.let { it.displayName.isBlank() || it.displayName == "Goat Member" } == true
+    LaunchedEffect(needsName) {
+        if (!needsName) return@LaunchedEffect
+        val name = AccountLink.readProfile(context)?.displayName?.takeIf { it.isNotBlank() }
+            ?: AccountLink.readOrNull(context)?.name
+        if (!name.isNullOrBlank()) viewModel.adoptAccountName(name)
+    }
+
+    // Share the Goat Account picture; runs again after a name change so the card stays current.
+    LaunchedEffect(userProfile?.displayName) {
+        if (userProfile == null) return@LaunchedEffect
+        AccountLink.readProfile(context)?.avatar?.let { bytes ->
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let {
+                MemberPhotos.mine = currentUserId to it.asImageBitmap()
+            }
+            viewModel.publishAvatar(bytes)
+        }
+    }
+
+    LaunchedEffect(membersState) {
+        val members = (membersState as? UiState.Success)?.data ?: return@LaunchedEffect
+        MemberPhotos.byId = withContext(Dispatchers.Default) {
+            members.mapNotNull { member ->
+                val bytes = ImageEncoder.decodeBase64(member.avatarBase64) ?: return@mapNotNull null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { member.userId to it.asImageBitmap() }
+            }.toMap()
         }
     }
 
     var currentTab by remember { mutableStateOf(CapraTab.FEED) }
+    var showStoreFeed by remember { mutableStateOf(false) }
     var showCreatePhotoSheet by remember { mutableStateOf(false) }
     var editingPhotoPost by remember { mutableStateOf<PhotoPost?>(null) }
     var showCreateCareSheet by remember { mutableStateOf<CarePostType?>(null) }
     var editingCareTip by remember { mutableStateOf<CareTip?>(null) }
     var activeGuide by remember { mutableStateOf<EssentialGuide?>(null) }
+
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(currentUserId) {
+        MessageAlerts.start(context, currentUserId)
+        launch { SecureFiles.retryDeletes() }
+        if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    val conversations = (conversationsState as? UiState.Success)?.data.orEmpty()
+    val unreadChats = conversations.count { MessageAlerts.isUnread(it, currentUserId) }
+
+    // While a chat is on screen it counts as read and raises no notification.
+    val openChatId = activeChatTarget?.let { MessageAlerts.conversationIdWith(currentUserId, it.userId) }
+    val openChat = conversations.firstOrNull { it.id == openChatId }
+    LifecycleResumeEffect(openChatId, openChat?.lastMessageAt) {
+        MessageAlerts.openConversationId = openChatId
+        openChat?.let { MessageAlerts.markRead(context, it, currentUserId) }
+        onPauseOrDispose { MessageAlerts.openConversationId = null }
+    }
+
+    LaunchedEffect(MessageAlerts.openChatsRequested) {
+        if (!MessageAlerts.openChatsRequested) return@LaunchedEffect
+        viewModel.openDirectChat(null)
+        viewModel.openPhotoComments(null)
+        viewModel.openCareReplies(null)
+        viewModel.openMemberProfile(null)
+        currentTab = CapraTab.MESSAGES
+        MessageAlerts.openChatsRequested = false
+    }
 
     val visitMember: (String) -> Unit = { uid ->
         if (uid.isNotBlank()) {
@@ -261,6 +396,9 @@ private fun CapraAuthenticatedApp(
             },
             onLoadVoiceAudio = { msg -> viewModel.loadVoiceMessageAudio(chatTarget.userId, msg) },
             onNotice = { msg -> viewModel.emitNotice(msg) },
+            onDeleteForEveryone = { msg, isLatest ->
+                viewModel.deleteMessageForEveryone(chatTarget, msg, isLatest)
+            },
         )
         return
     }
@@ -344,12 +482,6 @@ private fun CapraAuthenticatedApp(
 
         val listTopPadding = statusBarTop + 82.dp
         val listBottomPadding = if (useRail) navBarBottom + 96.dp else navBarBottom + 162.dp
-        val feedContentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = listTopPadding,
-            bottom = listBottomPadding,
-        )
 
         // Recorded background + scrollable feed layer (blurred live underneath floating glass bars)
         Box(
@@ -375,20 +507,58 @@ private fun CapraAuthenticatedApp(
                 ) { tab ->
                     when (tab) {
                         CapraTab.FEED -> {
-                            PhotoFeedScreen(
-                                postsState = postsState,
-                                likedPostIds = likedPostIds,
-                                postReactions = postReactions,
-                                currentUserId = currentUserId,
-                                contentPadding = feedContentPadding,
-                                onSharePhotoClick = { showCreatePhotoSheet = true },
-                                onOpenPost = { viewModel.openPhotoComments(it.id) },
-                                onEditPost = { editingPhotoPost = it },
-                                onDeletePost = { viewModel.deletePhotoPost(it.id) },
-                                onToggleLike = { viewModel.togglePostLike(it) },
-                                onReact = { postId, reaction -> viewModel.reactToPost(postId, reaction) },
-                                onVisitAuthor = visitMember,
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = listTopPadding),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = !showStoreFeed,
+                                        onClick = { showStoreFeed = false },
+                                        label = { Text("Community") },
+                                    )
+                                    FilterChip(
+                                        selected = showStoreFeed,
+                                        onClick = { showStoreFeed = true },
+                                        label = { Text("Goat Store") },
+                                        modifier = Modifier.testTag("feed_goat_store"),
+                                    )
+                                }
+                                if (showStoreFeed) {
+                                    StoreFeedScreen(
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = listBottomPadding,
+                                        ),
+                                    )
+                                } else {
+                                    PhotoFeedScreen(
+                                        postsState = postsState,
+                                        likedPostIds = likedPostIds,
+                                        postReactions = postReactions,
+                                        currentUserId = currentUserId,
+                                        contentPadding = PaddingValues(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = 8.dp,
+                                            bottom = listBottomPadding,
+                                        ),
+                                        onSharePhotoClick = { showCreatePhotoSheet = true },
+                                        onOpenPost = { viewModel.openPhotoComments(it.id) },
+                                        onEditPost = { editingPhotoPost = it },
+                                        onDeletePost = { viewModel.deletePhotoPost(it.id) },
+                                        onToggleLike = { viewModel.togglePostLike(it) },
+                                        onReact = { postId, reaction -> viewModel.reactToPost(postId, reaction) },
+                                        onVisitAuthor = visitMember,
+                                    )
+                                }
+                            }
                         }
 
                         CapraTab.CARE -> {
@@ -465,10 +635,12 @@ private fun CapraAuthenticatedApp(
                                 onDeleteTip = { viewModel.deleteCareTip(it.id) },
                                 onEditTip = { editingCareTip = it },
                                 onSignOut = {
-                                    signOutFromCapra(
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                    )
+                                    if (!openGoatAccount(context)) {
+                                        signOutFromCapra(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                        )
+                                    }
                                 },
                             )
                         }
@@ -516,10 +688,14 @@ private fun CapraAuthenticatedApp(
                             selected = selected,
                             onClick = { currentTab = tab },
                             icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = stringResource(tab.labelRes),
-                                )
+                                BadgedBox(badge = {
+                                    if (tab == CapraTab.MESSAGES && unreadChats > 0) Badge { Text("$unreadChats") }
+                                }) {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes),
+                                    )
+                                }
                             },
                             label = { Text(stringResource(tab.labelRes)) },
                             colors = NavigationRailItemDefaults.colors(
@@ -560,7 +736,7 @@ private fun CapraAuthenticatedApp(
 
         // Floating Glass Action Button
         when (currentTab) {
-            CapraTab.FEED -> {
+            CapraTab.FEED -> if (!showStoreFeed) {
                 GlassActionFab(
                     icon = Icons.Rounded.AddPhotoAlternate,
                     label = stringResource(R.string.action_share_photo),
@@ -603,6 +779,7 @@ private fun CapraAuthenticatedApp(
         if (!useRail) {
             CapraFloatingGlassNavBar(
                 currentTab = currentTab,
+                unreadChats = unreadChats,
                 onSelectTab = { currentTab = it },
                 backdropState = backdropState,
                 modifier = Modifier
@@ -771,6 +948,7 @@ private fun CapraFloatingGlassTopBar(
 @Composable
 private fun CapraFloatingGlassNavBar(
     currentTab: CapraTab,
+    unreadChats: Int,
     onSelectTab: (CapraTab) -> Unit,
     backdropState: GlassBackdropState,
     modifier: Modifier = Modifier,
@@ -820,16 +998,20 @@ private fun CapraFloatingGlassNavBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = stringResource(tab.labelRes),
-                            tint = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(22.dp),
-                        )
+                        BadgedBox(badge = {
+                            if (tab == CapraTab.MESSAGES && unreadChats > 0) Badge { Text("$unreadChats") }
+                        }) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = stringResource(tab.labelRes),
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = stringResource(tab.labelRes),

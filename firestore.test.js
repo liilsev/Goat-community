@@ -1,3 +1,6 @@
+import process from "node:process";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 const {
   initializeTestEnvironment,
   assertFails,
@@ -48,7 +51,7 @@ test("Unauthenticated users cannot read or write community data", async () => {
     unauthDb.collection("care_tips").where("visibility", "==", "community").get()
   );
   await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).set({
+    unauthDb.collection("community_users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice",
       createdAt: past,
@@ -63,7 +66,7 @@ test("User profiles enforce owner-only access and reject extra/ghost fields", as
   const created = new Date(Date.now() - 5000);
 
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set({
+    aliceDb.collection("community_users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice Keeper",
       farmName: "Clover Ridge",
@@ -75,9 +78,9 @@ test("User profiles enforce owner-only access and reject extra/ghost fields", as
   );
 
   // Bob cannot read or edit Alice's profile doc
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("community_users").doc(ALICE_UID).get());
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).update({
+    bobDb.collection("community_users").doc(ALICE_UID).update({
       displayName: "Hijacked",
       updatedAt: new Date(Date.now() - 1000),
     })
@@ -85,7 +88,7 @@ test("User profiles enforce owner-only access and reject extra/ghost fields", as
 
   // Reject ghost fields like email/isAdmin
   await assertFails(
-    bobDb.collection("users").doc(BOB_UID).set({
+    bobDb.collection("community_users").doc(BOB_UID).set({
       userId: BOB_UID,
       displayName: "Bob",
       email: "bob@example.com",
@@ -96,7 +99,7 @@ test("User profiles enforce owner-only access and reject extra/ghost fields", as
 
   // Valid partial update preserving createdAt
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
+    aliceDb.collection("community_users").doc(ALICE_UID).update({
       displayName: "Alice K.",
       farmName: "Sunny Clover Ridge",
       bio: "Raising Nigerian Dwarfs and Nubians",
@@ -107,7 +110,7 @@ test("User profiles enforce owner-only access and reject extra/ghost fields", as
 
   // Immutable createdAt mutation fails
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
+    aliceDb.collection("community_users").doc(ALICE_UID).update({
       createdAt: new Date(Date.now() - 500),
       updatedAt: new Date(Date.now() - 500),
     })
@@ -194,7 +197,7 @@ test("Photo posts: community list query alignment, likes batch atomicity, commen
   // Atomic like batch by Bob SUCCEEDS
   const likeBatch = bobDb.batch();
   likeBatch.set(
-    bobDb.collection("users").doc(BOB_UID).collection("liked_posts").doc("post_1"),
+    bobDb.collection("community_users").doc(BOB_UID).collection("liked_posts").doc("post_1"),
     {
       userId: BOB_UID,
       targetId: "post_1",
@@ -286,7 +289,7 @@ test("App Hub tips & Q&A: category/type validation, helpful batch sync, and repl
   // Atomic helpful vote by Bob succeeds
   const helpfulBatch = bobDb.batch();
   helpfulBatch.set(
-    bobDb.collection("users").doc(BOB_UID).collection("helpful_tips").doc("tip_1"),
+    bobDb.collection("community_users").doc(BOB_UID).collection("helpful_tips").doc("tip_1"),
     {
       userId: BOB_UID,
       targetId: "tip_1",
@@ -412,7 +415,7 @@ test("Photo post emoji reactions support atomic add, switch, remove, and block t
   // Add fire reaction atomically
   const addBatch = bobDb.batch();
   addBatch.set(
-    bobDb.collection("users").doc(BOB_UID).collection("post_reactions").doc("post_react"),
+    bobDb.collection("community_users").doc(BOB_UID).collection("post_reactions").doc("post_react"),
     { userId: BOB_UID, targetId: "post_react", emoji: "fire", updatedAt: t1 }
   );
   addBatch.update(bobDb.collection("photo_posts").doc("post_react"), {
@@ -424,7 +427,7 @@ test("Photo post emoji reactions support atomic add, switch, remove, and block t
   // Switch fire -> goat atomically
   const switchBatch = bobDb.batch();
   switchBatch.set(
-    bobDb.collection("users").doc(BOB_UID).collection("post_reactions").doc("post_react"),
+    bobDb.collection("community_users").doc(BOB_UID).collection("post_reactions").doc("post_react"),
     { userId: BOB_UID, targetId: "post_react", emoji: "goat", updatedAt: t2 }
   );
   switchBatch.update(bobDb.collection("photo_posts").doc("post_react"), {
@@ -437,7 +440,7 @@ test("Photo post emoji reactions support atomic add, switch, remove, and block t
   // Remove goat reaction atomically
   const removeBatch = bobDb.batch();
   removeBatch.delete(
-    bobDb.collection("users").doc(BOB_UID).collection("post_reactions").doc("post_react")
+    bobDb.collection("community_users").doc(BOB_UID).collection("post_reactions").doc("post_react")
   );
   removeBatch.update(bobDb.collection("photo_posts").doc("post_react"), {
     reactGoatCount: 0,

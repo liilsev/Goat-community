@@ -21,9 +21,10 @@ object ImageEncoder {
             try {
                 val appContext = context.applicationContext
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, bounds)
-                } ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected image."))
+                // A bounds-only decode always returns null, so only a missing stream is a failure here.
+                val boundsStream = appContext.contentResolver.openInputStream(uri)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected image."))
+                boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
 
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
                     return@withContext Result.failure(IllegalArgumentException("Selected file is not a valid image."))
@@ -62,6 +63,14 @@ object ImageEncoder {
                 Result.failure(e)
             }
         }
+
+    /** Shrinks a profile picture so it is cheap to keep on every member card. */
+    suspend fun encodeAvatar(picture: ByteArray): String? = withContext(Dispatchers.Default) {
+        val bitmap = BitmapFactory.decodeByteArray(picture, 0, picture.size) ?: return@withContext null
+        val output = ByteArrayOutputStream()
+        scaleDownIfNeeded(bitmap, 128).compress(Bitmap.CompressFormat.JPEG, 80, output)
+        Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+    }
 
     fun decodeBase64(base64: String): ByteArray? =
         try {

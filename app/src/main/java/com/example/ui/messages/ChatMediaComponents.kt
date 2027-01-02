@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
-import com.example.data.MAX_VOICE_DURATION_SEC
 import com.example.data.formatDurationSec
 import com.example.ui.components.Base64PhotoImage
 import com.example.ui.theme.LocalGlassTokens
@@ -248,11 +247,6 @@ fun ChatRecordingBar(
                     )
                 }
             }
-            Text(
-                text = "/${formatDurationSec(MAX_VOICE_DURATION_SEC)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
         IconButton(

@@ -1,8 +1,10 @@
 package com.example.ui
 
+import com.example.media.Uploads
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ImageEncoder
 import com.example.data.CapraRepository
 import com.example.data.CareCategory
 import com.example.data.CarePostType
@@ -21,6 +23,7 @@ import com.example.data.buildConversationId
 import com.example.data.userFriendlyFirestoreMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,6 +35,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -201,6 +205,18 @@ class CapraViewModel(
                     val convId = buildConversationId(currentUserId, target.userId)
                     repository.observeMessages(convId)
                         .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
+                        // A chat can't be read until its first message exists: keep trying, so the
+                        // thread appears once one is sent.
+                        .retryWhen { error, _ ->
+                            val denied = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                            if (denied) {
+                                emit(UiState.Success(emptyList()))
+                                delay(1_500)
+                            }
+                            denied
+                        }
                         .catch { error ->
                             val root = unwrapFirestoreOrRethrow(error, "messages")
                             // Permission denied before first message exists is normal — render empty thread
@@ -314,24 +330,23 @@ class CapraViewModel(
         caption: String,
         onSuccess: () -> Unit,
     ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
+        val myName = effectiveDisplayName
+        val myHandle = effectiveFarmName
+        Uploads.start { progress ->
             repository.sendDirectMessage(
                 otherUserId = target.userId,
                 otherUserName = target.displayName,
                 otherUserHandle = target.farmName,
-                myDisplayName = effectiveDisplayName,
-                myHandle = effectiveFarmName,
+                myDisplayName = myName,
+                myHandle = myHandle,
                 text = caption,
                 messageType = DirectMessageType.IMAGE,
                 imageBase64 = imageBase64,
-            ).onSuccess {
-                onSuccess()
-            }.onFailure { e ->
-                _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not send picture."))
-            }
-            _isSubmitting.value = false
+                onProgress = progress,
+            ).fold({ "" }, { userFriendlyFirestoreMessage(it, "Could not send the file.") })
         }
+        // The upload carries on by itself, so the composer is free again.
+        onSuccess()
     }
 
     fun sendVoiceMessage(
@@ -340,24 +355,30 @@ class CapraViewModel(
         durationSec: Int,
         onSuccess: () -> Unit,
     ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
+        val myName = effectiveDisplayName
+        val myHandle = effectiveFarmName
+        Uploads.start { progress ->
             repository.sendDirectMessage(
                 otherUserId = target.userId,
                 otherUserName = target.displayName,
                 otherUserHandle = target.farmName,
-                myDisplayName = effectiveDisplayName,
-                myHandle = effectiveFarmName,
+                myDisplayName = myName,
+                myHandle = myHandle,
                 text = "",
                 messageType = DirectMessageType.VOICE,
                 audioBase64 = audioBase64,
                 audioDurationSec = durationSec,
-            ).onSuccess {
-                onSuccess()
-            }.onFailure { e ->
-                _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not send voice note."))
-            }
-            _isSubmitting.value = false
+                onProgress = progress,
+            ).fold({ "" }, { userFriendlyFirestoreMessage(it, "Could not send voice note.") })
+        }
+        // The upload carries on by itself, so the composer is free again.
+        onSuccess()
+    }
+
+    fun deleteMessageForEveryone(target: MemberProfile, message: DirectMessage, isLatest: Boolean) {
+        viewModelScope.launch {
+            repository.deleteMessageForEveryone(target.userId, message, isLatest)
+                .onFailure { e -> _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not delete message.")) }
         }
     }
 
@@ -389,6 +410,27 @@ class CapraViewModel(
         }
     }
 
+    fun publishAvatar(picture: ByteArray) {
+        val name = userProfile.value?.displayName ?: return
+        viewModelScope.launch {
+            val encoded = ImageEncoder.encodeAvatar(picture) ?: return@launch
+            repository.publishAvatar(name, encoded)
+                .onFailure {
+                    Log.w(TAG, "Could not share the profile picture", it)
+                    _events.tryEmit("Friends can't see your picture: publish the new database rules.")
+                }
+        }
+    }
+
+    /** Replaces the placeholder member name with the one from Goat Account. */
+    fun adoptAccountName(name: String) {
+        val profile = userProfile.value ?: return
+        viewModelScope.launch {
+            repository.updateUserProfile(name, profile.farmName, profile.bio, profile.favoriteBreed)
+                .onFailure { Log.w(TAG, "Could not save the account name", it) }
+        }
+    }
+
     fun sharePhotoPost(
         goatName: String,
         breed: String,
@@ -396,23 +438,20 @@ class CapraViewModel(
         photoBase64: String,
         onSuccess: () -> Unit,
     ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
+        val myName = effectiveDisplayName
+        val myFarm = effectiveFarmName
+        Uploads.start { progress ->
             repository.createPhotoPost(
-                authorName = effectiveDisplayName,
-                authorFarm = effectiveFarmName,
+                authorName = myName,
+                authorFarm = myFarm,
                 goatName = goatName,
                 breed = breed,
                 caption = caption,
                 photoBase64 = photoBase64,
-            ).onSuccess {
-                _events.tryEmit("Post shared to Goat Community!")
-                onSuccess()
-            }.onFailure { e ->
-                _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not share post."))
-            }
-            _isSubmitting.value = false
+                onProgress = progress,
+            ).fold({ "Post shared to Goat Community!" }, { userFriendlyFirestoreMessage(it, "Could not share post.") })
         }
+        onSuccess()
     }
 
     fun editPhotoPost(

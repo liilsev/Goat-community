@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Base64
 import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
@@ -10,6 +11,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -31,14 +33,14 @@ class CapraRepository(
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("Please sign in with Google before accessing Goat Community.")
+            ?: throw IllegalStateException("Please connect with Goat Account before accessing Goat Community.")
 
     // --- User Profile ---
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId()
         require(uid == userId) { "Profile stream must match signed-in user." }
-        val docRef = db.collection("users").document(userId)
+        val docRef = db.collection("community_users").document(userId)
         emitAll(
             docRef.snapshots()
                 .map { snap ->
@@ -54,10 +56,10 @@ class CapraRepository(
     }
 
     suspend fun ensureUserProfile(defaultDisplayName: String): Result<UserProfile> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        var docPath = "community_users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid)
+            val docRef = db.collection("community_users").document(uid)
             docPath = docRef.path
             val existing = docRef.get().await()
             if (existing.exists()) {
@@ -101,7 +103,7 @@ class CapraRepository(
         bio: String,
         favoriteBreed: String,
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        var docPath = "community_users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val cleanName = displayName.trim().take(60)
@@ -109,7 +111,7 @@ class CapraRepository(
             val cleanFarm = farmName.trim().take(60)
             val cleanBio = bio.trim().take(240)
             val cleanFav = favoriteBreed.trim().take(40)
-            val docRef = db.collection("users").document(uid)
+            val docRef = db.collection("community_users").document(uid)
             docPath = docRef.path
             val updates = mapOf(
                 "displayName" to cleanName,
@@ -130,7 +132,7 @@ class CapraRepository(
             )
             val batch = db.batch()
             batch.update(docRef, updates)
-            batch.set(publicCardRef, publicCard)
+            batch.set(publicCardRef, publicCard, SetOptions.merge())
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -158,8 +160,24 @@ class CapraRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         runCatching {
-            db.collection("member_profiles").document(uid).set(publicCard).await()
+            db.collection("member_profiles").document(uid).set(publicCard, SetOptions.merge()).await()
         }
+    }
+
+    /** Puts the member's picture on their public card, so others see it next to their posts. */
+    suspend fun publishAvatar(displayName: String, avatarBase64: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        db.collection("member_profiles").document(uid).set(
+            mapOf(
+                "userId" to uid,
+                "displayName" to safeName(displayName),
+                "avatarBase64" to avatarBase64,
+                "visibility" to COMMUNITY_VISIBILITY,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+            SetOptions.merge(),
+        ).await()
+        Unit
     }
 
     // --- Public Member Directory & Search ---
@@ -204,9 +222,9 @@ class CapraRepository(
 
     fun observeLikedPostIds(userId: String): Flow<Set<String>> = flow {
         val uid = requireUserId()
-        val path = "users/$userId/liked_posts"
+        val path = "community_users/$userId/liked_posts"
         emitAll(
-            db.collection("users").document(userId).collection("liked_posts")
+            db.collection("community_users").document(userId).collection("liked_posts")
                 .snapshots()
                 .map { snapshot -> snapshot.documents.map { it.id }.toSet() }
                 .catch { error ->
@@ -223,6 +241,7 @@ class CapraRepository(
         breed: String,
         caption: String,
         photoBase64: String,
+        onProgress: (Int) -> Unit = {},
     ): Result<String> {
         var docPath = "photo_posts"
         return try {
@@ -231,16 +250,27 @@ class CapraRepository(
             require(cleanCaption.isNotEmpty() && cleanCaption.length <= 600) {
                 "Caption must be between 1 and 600 characters."
             }
-            require(photoBase64.length in 20..MAX_PHOTO_BASE64_LENGTH) {
-                "Please choose a valid photo to share."
+            require(photoBase64.isNotBlank()) {
+                "Please choose a photo or video to share."
             }
             val docRef = db.collection("photo_posts").document()
             docPath = docRef.path
+            val picks = MediaRef.items(photoBase64)
+            val stored = mutableListOf<String>()
+            try {
+                picks.forEachIndexed { index, pick ->
+                    stored += SecureFiles.store(pick) { onProgress((index * 100 + it) / picks.size) }
+                }
+            } catch (e: Exception) {
+                SecureFiles.delete(stored.joinToString("|"))
+                throw e
+            }
+            val file = stored.joinToString("|")
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "authorName" to safeName(authorName),
                 "caption" to cleanCaption,
-                "photoBase64" to photoBase64,
+                "photoBase64" to file,
                 "visibility" to COMMUNITY_VISIBILITY,
                 "likesCount" to 0L,
                 "commentsCount" to 0L,
@@ -256,7 +286,12 @@ class CapraRepository(
             if (goatName.isNotBlank()) payload["goatName"] = goatName.trim().take(40)
             if (breed.isNotBlank()) payload["breed"] = breed.trim().take(40)
 
-            docRef.set(payload).await()
+            try {
+                docRef.set(payload).await()
+            } catch (e: Exception) {
+                SecureFiles.delete(file)
+                throw e
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -301,7 +336,10 @@ class CapraRepository(
         return try {
             requireUserId()
             require(postId.isNotBlank()) { "Post ID is missing." }
-            db.collection("photo_posts").document(postId).delete().await()
+            val postRef = db.collection("photo_posts").document(postId)
+            val file = postRef.get().await().getString("photoBase64").orEmpty()
+            postRef.delete().await()
+            SecureFiles.delete(file)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -316,7 +354,7 @@ class CapraRepository(
         return try {
             val uid = requireUserId()
             val postRef = db.collection("photo_posts").document(postId)
-            val markerRef = db.collection("users").document(uid).collection("liked_posts").document(postId)
+            val markerRef = db.collection("community_users").document(uid).collection("liked_posts").document(postId)
             val batch = db.batch()
             if (currentlyLiked) {
                 batch.delete(markerRef)
@@ -358,9 +396,9 @@ class CapraRepository(
 
     fun observePostReactions(userId: String): Flow<Map<String, PostReaction>> = flow {
         val uid = requireUserId()
-        val path = "users/$userId/post_reactions"
+        val path = "community_users/$userId/post_reactions"
         emitAll(
-            db.collection("users").document(userId).collection("post_reactions")
+            db.collection("community_users").document(userId).collection("post_reactions")
                 .snapshots()
                 .map { snapshot ->
                     buildMap {
@@ -386,7 +424,7 @@ class CapraRepository(
         return try {
             val uid = requireUserId()
             val postRef = db.collection("photo_posts").document(postId)
-            val markerRef = db.collection("users").document(uid).collection("post_reactions").document(postId)
+            val markerRef = db.collection("community_users").document(uid).collection("post_reactions").document(postId)
             val batch = db.batch()
             val postUpdates = mutableMapOf<String, Any>(
                 "updatedAt" to FieldValue.serverTimestamp(),
@@ -541,9 +579,9 @@ class CapraRepository(
 
     fun observeHelpfulTipIds(userId: String): Flow<Set<String>> = flow {
         val uid = requireUserId()
-        val path = "users/$userId/helpful_tips"
+        val path = "community_users/$userId/helpful_tips"
         emitAll(
-            db.collection("users").document(userId).collection("helpful_tips")
+            db.collection("community_users").document(userId).collection("helpful_tips")
                 .snapshots()
                 .map { snapshot -> snapshot.documents.map { it.id }.toSet() }
                 .catch { error ->
@@ -653,7 +691,7 @@ class CapraRepository(
         return try {
             val uid = requireUserId()
             val tipRef = db.collection("care_tips").document(tipId)
-            val markerRef = db.collection("users").document(uid).collection("helpful_tips").document(tipId)
+            val markerRef = db.collection("community_users").document(uid).collection("helpful_tips").document(tipId)
             val batch = db.batch()
             if (currentlyHelpful) {
                 batch.delete(markerRef)
@@ -822,6 +860,7 @@ class CapraRepository(
         imageBase64: String = "",
         audioBase64: String = "",
         audioDurationSec: Int = 0,
+        onProgress: (Int) -> Unit = {},
     ): Result<String> {
         var path = "conversations"
         return try {
@@ -834,16 +873,13 @@ class CapraRepository(
                 DirectMessageType.TEXT -> require(cleanText.isNotEmpty()) {
                     "Message cannot be empty."
                 }
-                DirectMessageType.IMAGE -> require(imageBase64.length in 20..MAX_PHOTO_BASE64_LENGTH) {
+                DirectMessageType.IMAGE -> require(
+                    imageBase64.isNotBlank()
+                ) {
                     "Please choose a valid picture to send."
                 }
-                DirectMessageType.VOICE -> {
-                    require(audioBase64.length in 20..MAX_TOTAL_AUDIO_BASE64_LENGTH) {
-                        "Voice note is too large. Keep it under 10 minutes."
-                    }
-                    require(audioDurationSec in 1..MAX_VOICE_DURATION_SEC) {
-                        "Voice note must be between 1 and 600 seconds."
-                    }
+                DirectMessageType.VOICE -> require(SecureFiles.isRecording(audioBase64) && audioDurationSec >= 1) {
+                    "No audio was captured. Please try again."
                 }
             }
             val convId = buildConversationId(uid, otherUserId)
@@ -858,23 +894,29 @@ class CapraRepository(
                 uid to myHandle.trim().take(60),
                 otherUserId to otherUserHandle.trim().take(60),
             )
-            val existingConv = convRef.get().await()
+            // The rules refuse to read a conversation that doesn't exist yet, so a refusal means it's new.
+            // (It is always one of ours: the id is built from both members.)
+            val conversationExists = try {
+                convRef.get().await().exists()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                false
+            }
             val msgRef = convRef.collection("messages").document()
+            val file = when (messageType) {
+                DirectMessageType.TEXT -> ""
+                DirectMessageType.IMAGE -> SecureFiles.store(imageBase64, onProgress)
+                DirectMessageType.VOICE -> SecureFiles.store(audioBase64, onProgress)
+            }
             val preview = when (messageType) {
                 DirectMessageType.TEXT -> cleanText.take(500)
-                DirectMessageType.IMAGE -> if (cleanText.isNotEmpty()) "📷 $cleanText".take(500) else "📷 Photo"
-                DirectMessageType.VOICE -> "🎤 Voice note (${formatDurationSec(audioDurationSec)})"
-            }
-            val voiceChunks: List<String> = if (
-                messageType == DirectMessageType.VOICE && audioBase64.length > MAX_AUDIO_BASE64_LENGTH
-            ) {
-                audioBase64.chunked(VOICE_CHUNK_SIZE_CHARS).also { chunks ->
-                    require(chunks.size <= MAX_VOICE_CHUNKS) {
-                        "Voice note is too large. Keep it under 10 minutes."
-                    }
+                DirectMessageType.IMAGE -> {
+                    val video = SecureFiles.isVideo(file)
+                    val icon = if (video) "🎬" else "📷"
+                    val kind = if (video) "Video" else "Photo"
+                    "$icon ${cleanText.ifEmpty { kind }}".take(500)
                 }
-            } else {
-                emptyList()
+                DirectMessageType.VOICE -> "🎤 Voice note (${formatDurationSec(audioDurationSec)})"
             }
             val messagePayload = mutableMapOf<String, Any>(
                 "senderId" to uid,
@@ -884,16 +926,14 @@ class CapraRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
             )
             if (messageType == DirectMessageType.IMAGE) {
-                messagePayload["imageBase64"] = imageBase64
+                messagePayload["imageBase64"] = file
             } else if (messageType == DirectMessageType.VOICE) {
                 messagePayload["audioDurationSec"] = audioDurationSec
-                messagePayload["audioChunkCount"] = voiceChunks.size
-                if (voiceChunks.isEmpty()) {
-                    messagePayload["audioBase64"] = audioBase64
-                }
+                messagePayload["audioChunkCount"] = 0
+                messagePayload["audioBase64"] = file
             }
             val batch = db.batch()
-            if (existingConv.exists()) {
+            if (conversationExists) {
                 batch.update(
                     convRef,
                     mapOf(
@@ -919,13 +959,12 @@ class CapraRepository(
                 )
             }
             batch.set(msgRef, messagePayload)
-            voiceChunks.forEachIndexed { idx, chunk ->
-                batch.set(
-                    msgRef.collection("audio_chunks").document(idx.toString()),
-                    mapOf("index" to idx, "data" to chunk),
-                )
+            try {
+                batch.commit().await()
+            } catch (e: Exception) {
+                SecureFiles.delete(file)
+                throw e
             }
-            batch.commit().await()
             Result.success(convId)
         } catch (e: CancellationException) {
             throw e
@@ -935,7 +974,38 @@ class CapraRepository(
         }
     }
 
+    /** Removes one of my messages from both sides, along with its file. */
+    suspend fun deleteMessageForEveryone(
+        otherUserId: String,
+        message: DirectMessage,
+        isLatest: Boolean,
+    ): Result<Unit> {
+        var path = "conversations"
+        return try {
+            val uid = requireUserId()
+            require(message.senderId == uid) { "You can only delete your own messages for everyone." }
+            val convRef = db.collection("conversations").document(buildConversationId(uid, otherUserId))
+            val msgRef = convRef.collection("messages").document(message.id)
+            path = msgRef.path
+            val batch = db.batch()
+            batch.delete(msgRef)
+            if (isLatest) batch.update(convRef, "lastMessageText", "Message deleted")
+            batch.commit().await()
+            SecureFiles.delete(message.imageBase64)
+            SecureFiles.delete(message.audioBase64)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchVoiceAudioBase64(otherUserId: String, message: DirectMessage): Result<String> {
+        if (SecureFiles.isRef(message.audioBase64)) {
+            return runCatching { "file:" + SecureFiles.open(message.audioBase64).absolutePath }
+        }
         if (message.audioBase64.isNotBlank()) return Result.success(message.audioBase64)
         if (message.audioChunkCount <= 0) {
             return Result.failure(IllegalStateException("Voice note audio is missing."))
