@@ -1,5 +1,13 @@
 package com.example
 
+import com.example.notify.MessageAlerts
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Badge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.content.Intent
+import android.Manifest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import com.example.ui.components.MemberPhotos
@@ -149,10 +157,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) readNotificationTap(intent)
         setContent {
             CapraTheme {
                 AppContent()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readNotificationTap(intent)
+    }
+
+    private fun readNotificationTap(intent: Intent?) {
+        if (intent?.getBooleanExtra(MessageAlerts.EXTRA_OPEN_CHATS, false) == true) {
+            MessageAlerts.openChatsRequested = true
         }
     }
 }
@@ -171,6 +191,8 @@ fun AppContent() {
 
     val user = currentUser
     if (user == null) {
+        val signedOutContext = LocalContext.current
+        LaunchedEffect(Unit) { MessageAlerts.stop(signedOutContext) }
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
         val context = LocalContext.current
@@ -296,6 +318,34 @@ private fun CapraAuthenticatedApp(
     var showCreateCareSheet by remember { mutableStateOf<CarePostType?>(null) }
     var editingCareTip by remember { mutableStateOf<CareTip?>(null) }
     var activeGuide by remember { mutableStateOf<EssentialGuide?>(null) }
+
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(currentUserId) {
+        MessageAlerts.start(context, currentUserId)
+        if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    val conversations = (conversationsState as? UiState.Success)?.data.orEmpty()
+    val unreadChats = conversations.count { MessageAlerts.isUnread(it, currentUserId) }
+
+    // While a chat is on screen it counts as read and raises no notification.
+    val openChatId = activeChatTarget?.let { MessageAlerts.conversationIdWith(currentUserId, it.userId) }
+    val openChat = conversations.firstOrNull { it.id == openChatId }
+    LifecycleResumeEffect(openChatId, openChat?.lastMessageAt) {
+        MessageAlerts.openConversationId = openChatId
+        openChat?.let { MessageAlerts.markRead(context, it, currentUserId) }
+        onPauseOrDispose { MessageAlerts.openConversationId = null }
+    }
+
+    LaunchedEffect(MessageAlerts.openChatsRequested) {
+        if (!MessageAlerts.openChatsRequested) return@LaunchedEffect
+        viewModel.openDirectChat(null)
+        viewModel.openPhotoComments(null)
+        viewModel.openCareReplies(null)
+        viewModel.openMemberProfile(null)
+        currentTab = CapraTab.MESSAGES
+        MessageAlerts.openChatsRequested = false
+    }
 
     val visitMember: (String) -> Unit = { uid ->
         if (uid.isNotBlank()) {
@@ -619,10 +669,14 @@ private fun CapraAuthenticatedApp(
                             selected = selected,
                             onClick = { currentTab = tab },
                             icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = stringResource(tab.labelRes),
-                                )
+                                BadgedBox(badge = {
+                                    if (tab == CapraTab.MESSAGES && unreadChats > 0) Badge { Text("$unreadChats") }
+                                }) {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes),
+                                    )
+                                }
                             },
                             label = { Text(stringResource(tab.labelRes)) },
                             colors = NavigationRailItemDefaults.colors(
@@ -706,6 +760,7 @@ private fun CapraAuthenticatedApp(
         if (!useRail) {
             CapraFloatingGlassNavBar(
                 currentTab = currentTab,
+                unreadChats = unreadChats,
                 onSelectTab = { currentTab = it },
                 backdropState = backdropState,
                 modifier = Modifier
@@ -874,6 +929,7 @@ private fun CapraFloatingGlassTopBar(
 @Composable
 private fun CapraFloatingGlassNavBar(
     currentTab: CapraTab,
+    unreadChats: Int,
     onSelectTab: (CapraTab) -> Unit,
     backdropState: GlassBackdropState,
     modifier: Modifier = Modifier,
@@ -923,16 +979,20 @@ private fun CapraFloatingGlassNavBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = stringResource(tab.labelRes),
-                            tint = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(22.dp),
-                        )
+                        BadgedBox(badge = {
+                            if (tab == CapraTab.MESSAGES && unreadChats > 0) Badge { Text("$unreadChats") }
+                        }) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = stringResource(tab.labelRes),
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = stringResource(tab.labelRes),

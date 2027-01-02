@@ -1,5 +1,7 @@
 package com.example.ui.messages
 
+import com.example.notify.MessageAlerts
+import androidx.compose.foundation.shape.CircleShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -197,6 +199,7 @@ fun MessagesInboxScreen(
                     items(conversationsState.data, key = { it.id }) { conversation ->
                         val otherName = conversation.otherUserName(currentUserId)
                         val otherHandle = conversation.otherUserHandle(currentUserId)
+                        val unread = MessageAlerts.isUnread(conversation, currentUserId)
                         val preview = if (conversation.lastSenderId == currentUserId) {
                             "You: ${conversation.lastMessageText}"
                         } else {
@@ -253,9 +256,22 @@ fun MessagesInboxScreen(
                                     Text(
                                         text = preview.ifBlank { "Tap to open chat" },
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (unread) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (unread) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
                                     )
                                 }
                             }
