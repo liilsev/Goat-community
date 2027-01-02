@@ -38,7 +38,7 @@ class CapraRepository(
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId()
         require(uid == userId) { "Profile stream must match signed-in user." }
-        val docRef = db.collection("users").document(userId)
+        val docRef = db.collection("community_users").document(userId)
         emitAll(
             docRef.snapshots()
                 .map { snap ->
@@ -54,10 +54,10 @@ class CapraRepository(
     }
 
     suspend fun ensureUserProfile(defaultDisplayName: String): Result<UserProfile> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        var docPath = "community_users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid)
+            val docRef = db.collection("community_users").document(uid)
             docPath = docRef.path
             val existing = docRef.get().await()
             if (existing.exists()) {
@@ -101,7 +101,7 @@ class CapraRepository(
         bio: String,
         favoriteBreed: String,
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        var docPath = "community_users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val cleanName = displayName.trim().take(60)
@@ -109,7 +109,7 @@ class CapraRepository(
             val cleanFarm = farmName.trim().take(60)
             val cleanBio = bio.trim().take(240)
             val cleanFav = favoriteBreed.trim().take(40)
-            val docRef = db.collection("users").document(uid)
+            val docRef = db.collection("community_users").document(uid)
             docPath = docRef.path
             val updates = mapOf(
                 "displayName" to cleanName,
@@ -204,9 +204,9 @@ class CapraRepository(
 
     fun observeLikedPostIds(userId: String): Flow<Set<String>> = flow {
         val uid = requireUserId()
-        val path = "users/$userId/liked_posts"
+        val path = "community_users/$userId/liked_posts"
         emitAll(
-            db.collection("users").document(userId).collection("liked_posts")
+            db.collection("community_users").document(userId).collection("liked_posts")
                 .snapshots()
                 .map { snapshot -> snapshot.documents.map { it.id }.toSet() }
                 .catch { error ->
@@ -316,7 +316,7 @@ class CapraRepository(
         return try {
             val uid = requireUserId()
             val postRef = db.collection("photo_posts").document(postId)
-            val markerRef = db.collection("users").document(uid).collection("liked_posts").document(postId)
+            val markerRef = db.collection("community_users").document(uid).collection("liked_posts").document(postId)
             val batch = db.batch()
             if (currentlyLiked) {
                 batch.delete(markerRef)
@@ -358,9 +358,9 @@ class CapraRepository(
 
     fun observePostReactions(userId: String): Flow<Map<String, PostReaction>> = flow {
         val uid = requireUserId()
-        val path = "users/$userId/post_reactions"
+        val path = "community_users/$userId/post_reactions"
         emitAll(
-            db.collection("users").document(userId).collection("post_reactions")
+            db.collection("community_users").document(userId).collection("post_reactions")
                 .snapshots()
                 .map { snapshot ->
                     buildMap {
@@ -386,7 +386,7 @@ class CapraRepository(
         return try {
             val uid = requireUserId()
             val postRef = db.collection("photo_posts").document(postId)
-            val markerRef = db.collection("users").document(uid).collection("post_reactions").document(postId)
+            val markerRef = db.collection("community_users").document(uid).collection("post_reactions").document(postId)
             val batch = db.batch()
             val postUpdates = mutableMapOf<String, Any>(
                 "updatedAt" to FieldValue.serverTimestamp(),
@@ -541,9 +541,9 @@ class CapraRepository(
 
     fun observeHelpfulTipIds(userId: String): Flow<Set<String>> = flow {
         val uid = requireUserId()
-        val path = "users/$userId/helpful_tips"
+        val path = "community_users/$userId/helpful_tips"
         emitAll(
-            db.collection("users").document(userId).collection("helpful_tips")
+            db.collection("community_users").document(userId).collection("helpful_tips")
                 .snapshots()
                 .map { snapshot -> snapshot.documents.map { it.id }.toSet() }
                 .catch { error ->
@@ -653,7 +653,7 @@ class CapraRepository(
         return try {
             val uid = requireUserId()
             val tipRef = db.collection("care_tips").document(tipId)
-            val markerRef = db.collection("users").document(uid).collection("helpful_tips").document(tipId)
+            val markerRef = db.collection("community_users").document(uid).collection("helpful_tips").document(tipId)
             val batch = db.batch()
             if (currentlyHelpful) {
                 batch.delete(markerRef)
