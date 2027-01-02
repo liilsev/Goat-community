@@ -375,6 +375,13 @@ class CapraViewModel(
         onSuccess()
     }
 
+    fun deleteMessageForEveryone(target: MemberProfile, message: DirectMessage, isLatest: Boolean) {
+        viewModelScope.launch {
+            repository.deleteMessageForEveryone(target.userId, message, isLatest)
+                .onFailure { e -> _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not delete message.")) }
+        }
+    }
+
     suspend fun loadVoiceMessageAudio(targetUserId: String, message: DirectMessage): Result<String> =
         repository.fetchVoiceAudioBase64(targetUserId, message)
 
