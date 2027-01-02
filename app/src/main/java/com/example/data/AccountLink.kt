@@ -15,6 +15,18 @@ class LinkedAccount(
     val number: Long = 0L,
 )
 
+/** The full account details Goat Account shares with approved apps. */
+class AccountProfile(
+    val displayName: String,
+    val handle: String,
+    val number: Long,
+    val email: String,
+    val phone: String,
+    val bio: String,
+    val createdAt: Long,
+    val avatar: ByteArray?,
+)
+
 /** Result of requesting a silent Firebase custom token from Goat Account. */
 sealed interface SsoTokenResult {
     data class Ready(
@@ -130,5 +142,24 @@ object AccountLink {
                 httpCode = bundle.getInt("http_code", 0),
             )
         }
+    }
+
+    /** Returns null when Goat Account can't share the profile right now. */
+    suspend fun readProfile(context: Context): AccountProfile? = withContext(Dispatchers.IO) {
+        if (!isInstalled(context)) return@withContext null
+        val bundle = runCatching {
+            context.contentResolver.call(ACCOUNT_URI, "backup_profile", null, null)
+        }.getOrNull() ?: return@withContext null
+        if (bundle.getString("state") != "ready" || !bundle.getBoolean("ok")) return@withContext null
+        AccountProfile(
+            displayName = bundle.getString("display_name").orEmpty(),
+            handle = bundle.getString("goat_handle").orEmpty(),
+            number = bundle.getLong("user_number", 0L),
+            email = bundle.getString("email").orEmpty(),
+            phone = bundle.getString("phone").orEmpty(),
+            bio = bundle.getString("bio").orEmpty(),
+            createdAt = bundle.getLong("created_at", 0L),
+            avatar = bundle.getByteArray("avatar"),
+        )
     }
 }

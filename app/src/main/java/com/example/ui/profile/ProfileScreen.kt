@@ -1,5 +1,7 @@
 package com.example.ui.profile
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -43,17 +46,24 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.R
+import com.example.data.AccountLink
+import com.example.data.AccountProfile
 import com.example.data.CareTip
 import com.example.data.GOAT_ECOSYSTEM_APPS
 import com.example.data.PhotoPost
@@ -64,6 +74,8 @@ import com.example.ui.components.Base64PhotoImage
 import com.example.ui.components.MemberAvatar
 import com.example.ui.components.clearGlassCard
 import com.example.ui.theme.LocalGlassTokens
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun ProfileScreen(
@@ -88,7 +100,23 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    val displayName = userProfile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackDisplayName
+    val context = LocalContext.current
+    var resumeCount by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumeCount++
+        onPauseOrDispose {}
+    }
+    val account by produceState<AccountProfile?>(initialValue = null, resumeCount) {
+        value = AccountLink.readProfile(context)
+    }
+    val avatar = remember(account) {
+        account?.avatar?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+    }
+
+    // "Goat Member" is the placeholder used when sign-in carried no name.
+    val displayName = userProfile?.displayName?.takeIf { it.isNotBlank() && it != "Goat Member" }
+        ?: account?.displayName?.takeIf { it.isNotBlank() }
+        ?: fallbackDisplayName
     val studioName = userProfile?.farmName.orEmpty()
     val bio = userProfile?.bio.orEmpty()
     val favoriteApp = userProfile?.favoriteBreed.orEmpty()
@@ -136,7 +164,16 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MemberAvatar(name = displayName, size = 64.dp)
+                        if (avatar != null) {
+                            Image(
+                                bitmap = avatar,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(64.dp).clip(CircleShape),
+                            )
+                        } else {
+                            MemberAvatar(name = displayName, size = 64.dp)
+                        }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -235,6 +272,10 @@ fun ProfileScreen(
             }
         }
 
+        account?.let { details ->
+            item(key = "account_card") { AccountCard(details) }
+        }
+
         item(key = "profile_tabs") {
             val labels = listOf("My Posts", "My Tips", "Liked")
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -318,6 +359,53 @@ fun ProfileScreen(
                 onSaveProfile(name, studio, newBio, favApp) { showEditDialog = false }
             },
         )
+    }
+}
+
+@Composable
+private fun AccountCard(account: AccountProfile) {
+    val rows = listOf(
+        "Name" to account.displayName,
+        "Handle" to account.handle,
+        "Account ID" to account.number.takeIf { it > 0L }?.toString().orEmpty(),
+        "Email" to account.email,
+        "Phone" to account.phone,
+        "Bio" to account.bio,
+        "Member since" to account.createdAt.takeIf { it > 0L }
+            ?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) }
+            .orEmpty(),
+    ).filter { it.second.isNotBlank() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clearGlassCard(shape = RoundedCornerShape(26.dp))
+            .testTag("goat_account_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Goat Account",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            rows.forEach { (label, value) ->
+                Column {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 }
 
