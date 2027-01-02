@@ -21,9 +21,10 @@ object ImageEncoder {
             try {
                 val appContext = context.applicationContext
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, bounds)
-                } ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected image."))
+                // A bounds-only decode always returns null, so only a missing stream is a failure here.
+                val boundsStream = appContext.contentResolver.openInputStream(uri)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected image."))
+                boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
 
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
                     return@withContext Result.failure(IllegalArgumentException("Selected file is not a valid image."))

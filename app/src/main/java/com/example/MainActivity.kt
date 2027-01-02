@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -252,8 +253,18 @@ private fun CapraAuthenticatedApp(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            // A toast, because a snackbar is hidden behind open bottom sheets such as the post editor.
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    // Sign-in carries no name, so members were listed as "Goat Member" and couldn't be searched.
+    val needsName = userProfile?.let { it.displayName.isBlank() || it.displayName == "Goat Member" } == true
+    LaunchedEffect(needsName) {
+        if (!needsName) return@LaunchedEffect
+        val name = AccountLink.readProfile(context)?.displayName?.takeIf { it.isNotBlank() }
+            ?: AccountLink.readOrNull(context)?.name
+        if (!name.isNullOrBlank()) viewModel.adoptAccountName(name)
     }
 
     var currentTab by remember { mutableStateOf(CapraTab.FEED) }

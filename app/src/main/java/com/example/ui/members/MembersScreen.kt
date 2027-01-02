@@ -173,7 +173,7 @@ fun MembersSearchScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it.take(80) },
-                        placeholder = { Text("Search name, handle, or app...") },
+                        placeholder = { Text("Search by name or app...") },
                         singleLine = true,
                         leadingIcon = {
                             Icon(

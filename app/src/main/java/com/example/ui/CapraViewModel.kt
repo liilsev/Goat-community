@@ -389,6 +389,15 @@ class CapraViewModel(
         }
     }
 
+    /** Replaces the placeholder member name with the one from Goat Account. */
+    fun adoptAccountName(name: String) {
+        val profile = userProfile.value ?: return
+        viewModelScope.launch {
+            repository.updateUserProfile(name, profile.farmName, profile.bio, profile.favoriteBreed)
+                .onFailure { Log.w(TAG, "Could not save the account name", it) }
+        }
+    }
+
     fun sharePhotoPost(
         goatName: String,
         breed: String,
