@@ -14,8 +14,6 @@ const val MAX_AUDIO_BASE64_LENGTH = 450_000
 const val VOICE_CHUNK_SIZE_CHARS = 400_000
 const val MAX_VOICE_CHUNKS = 8
 const val MAX_TOTAL_AUDIO_BASE64_LENGTH = VOICE_CHUNK_SIZE_CHARS * MAX_VOICE_CHUNKS
-// No time limit. This only keeps a recording within what the file server accepts (about 6 hours).
-private const val MAX_VOICE_BYTES = SecureFiles.MAX_VIDEO_BYTES
 
 data class RecordedVoiceClip(
     val audio: String,
@@ -68,7 +66,6 @@ class VoiceRecorder(context: Context) {
                 setAudioSamplingRate(sampleRate)
                 setAudioEncodingBitRate(bitrate)
                 setAudioChannels(1)
-                setMaxFileSize(MAX_VOICE_BYTES)
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()

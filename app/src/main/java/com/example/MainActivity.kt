@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.media.Uploads
 import kotlinx.coroutines.launch
 import com.example.data.HiddenMessages
 import com.example.data.SecureFiles
@@ -161,6 +162,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SecureFiles.init(this)
+        Uploads.init(this)
         HiddenMessages.load(this)
         if (savedInstanceState == null) readNotificationTap(intent)
         setContent {
@@ -306,7 +308,12 @@ private fun CapraAuthenticatedApp(
     // Share the Goat Account picture; runs again after a name change so the card stays current.
     LaunchedEffect(userProfile?.displayName) {
         if (userProfile == null) return@LaunchedEffect
-        AccountLink.readProfile(context)?.avatar?.let(viewModel::publishAvatar)
+        AccountLink.readProfile(context)?.avatar?.let { bytes ->
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let {
+                MemberPhotos.mine = currentUserId to it.asImageBitmap()
+            }
+            viewModel.publishAvatar(bytes)
+        }
     }
 
     LaunchedEffect(membersState) {

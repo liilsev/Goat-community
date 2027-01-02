@@ -241,6 +241,7 @@ class CapraRepository(
         breed: String,
         caption: String,
         photoBase64: String,
+        onProgress: (Int) -> Unit = {},
     ): Result<String> {
         var docPath = "photo_posts"
         return try {
@@ -249,12 +250,22 @@ class CapraRepository(
             require(cleanCaption.isNotEmpty() && cleanCaption.length <= 600) {
                 "Caption must be between 1 and 600 characters."
             }
-            require(SecureFiles.isVideo(photoBase64) || photoBase64.length in 20..MAX_PHOTO_BASE64_LENGTH) {
-                "Please choose a valid photo or video to share."
+            require(photoBase64.isNotBlank()) {
+                "Please choose a photo or video to share."
             }
             val docRef = db.collection("photo_posts").document()
             docPath = docRef.path
-            val file = SecureFiles.store(photoBase64)
+            val picks = MediaRef.items(photoBase64)
+            val stored = mutableListOf<String>()
+            try {
+                picks.forEachIndexed { index, pick ->
+                    stored += SecureFiles.store(pick) { onProgress((index * 100 + it) / picks.size) }
+                }
+            } catch (e: Exception) {
+                SecureFiles.delete(stored.joinToString("|"))
+                throw e
+            }
+            val file = stored.joinToString("|")
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "authorName" to safeName(authorName),
@@ -849,6 +860,7 @@ class CapraRepository(
         imageBase64: String = "",
         audioBase64: String = "",
         audioDurationSec: Int = 0,
+        onProgress: (Int) -> Unit = {},
     ): Result<String> {
         var path = "conversations"
         return try {
@@ -862,7 +874,7 @@ class CapraRepository(
                     "Message cannot be empty."
                 }
                 DirectMessageType.IMAGE -> require(
-                    SecureFiles.isVideo(imageBase64) || imageBase64.length in 20..MAX_PHOTO_BASE64_LENGTH
+                    imageBase64.isNotBlank()
                 ) {
                     "Please choose a valid picture to send."
                 }
@@ -893,8 +905,8 @@ class CapraRepository(
             val msgRef = convRef.collection("messages").document()
             val file = when (messageType) {
                 DirectMessageType.TEXT -> ""
-                DirectMessageType.IMAGE -> SecureFiles.store(imageBase64)
-                DirectMessageType.VOICE -> SecureFiles.store(audioBase64)
+                DirectMessageType.IMAGE -> SecureFiles.store(imageBase64, onProgress)
+                DirectMessageType.VOICE -> SecureFiles.store(audioBase64, onProgress)
             }
             val preview = when (messageType) {
                 DirectMessageType.TEXT -> cleanText.take(500)

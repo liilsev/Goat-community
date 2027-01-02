@@ -1,5 +1,6 @@
 package com.example.ui.feed
 
+import com.example.ui.components.PostMedia
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -147,15 +148,10 @@ fun PhotoDetailScreen(
                             )
                         }
 
-                        Base64PhotoImage(
-                            base64 = post.photoBase64,
+                        PostMedia(
+                            value = post.photoBase64,
                             cacheKey = post.id,
                             contentDescription = post.goatName.ifBlank { stringResource(R.string.cd_goat_photo) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(4f / 3f)
-                                .clip(RoundedCornerShape(20.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
                         )
 
                         if (post.goatName.isNotBlank() || post.breed.isNotBlank()) {

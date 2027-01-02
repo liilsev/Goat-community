@@ -1,5 +1,7 @@
 package com.example.ui.messages
 
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import com.example.data.buildConversationId
 import com.example.data.SecureFiles
 import com.example.data.HiddenMessages
@@ -321,7 +323,7 @@ fun DirectChatScreen(
     var messageDraft by remember { mutableStateOf("") }
     var showEmojiPicker by remember { mutableStateOf(false) }
     var pendingImageBase64 by remember { mutableStateOf<String?>(null) }
-    var isEncodingImage by remember { mutableStateOf(false) }
+    val isEncodingImage = false
     var viewerMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var inlineNotice by remember { mutableStateOf<String?>(null) }
 
@@ -425,26 +427,9 @@ fun DirectChatScreen(
     val photoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null && context.contentResolver.getType(uri)?.startsWith("video/") == true) {
-            if (SecureFiles.videoFits(context, uri)) {
-                pendingImageBase64 = SecureFiles.pickedVideo(uri)
-                showEmojiPicker = false
-            } else {
-                showNotice("Videos can be up to 90 MB.")
-            }
-        } else if (uri != null) {
-            scope.launch {
-                isEncodingImage = true
-                com.example.data.ImageEncoder.encodeUriToBase64(context, uri)
-                    .onSuccess { base64 ->
-                        pendingImageBase64 = base64
-                        showEmojiPicker = false
-                    }
-                    .onFailure { err ->
-                        showNotice(err.message ?: "Could not attach selected picture.")
-                    }
-                isEncodingImage = false
-            }
+        if (uri != null) {
+            pendingImageBase64 = SecureFiles.picked(context, uri)
+            showEmojiPicker = false
         }
     }
 
@@ -1041,13 +1026,15 @@ private fun DirectMessageBubble(
                 when (type) {
                     com.example.data.DirectMessageType.IMAGE -> {
                         Column(modifier = Modifier.padding(6.dp)) {
+                            val ratio = com.example.ui.components.mediaRatio(message.imageBase64)
                             com.example.ui.components.Base64PhotoImage(
                                 base64 = message.imageBase64,
                                 cacheKey = message.id,
                                 contentDescription = message.text.ifBlank { stringResource(R.string.cd_goat_photo) },
                                 modifier = Modifier
+                                    .heightIn(max = 360.dp)
                                     .width(232.dp)
-                                    .height(196.dp)
+                                    .aspectRatio(ratio)
                                     .clip(RoundedCornerShape(15.dp))
                                     .combinedClickable(onClick = onImageClick, onLongClick = onLongPress)
                                     .testTag("chat_image_${message.id}"),

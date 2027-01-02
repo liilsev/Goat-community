@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.media.Uploads
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -329,24 +330,23 @@ class CapraViewModel(
         caption: String,
         onSuccess: () -> Unit,
     ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
+        val myName = effectiveDisplayName
+        val myHandle = effectiveFarmName
+        Uploads.start { progress ->
             repository.sendDirectMessage(
                 otherUserId = target.userId,
                 otherUserName = target.displayName,
                 otherUserHandle = target.farmName,
-                myDisplayName = effectiveDisplayName,
-                myHandle = effectiveFarmName,
+                myDisplayName = myName,
+                myHandle = myHandle,
                 text = caption,
                 messageType = DirectMessageType.IMAGE,
                 imageBase64 = imageBase64,
-            ).onSuccess {
-                onSuccess()
-            }.onFailure { e ->
-                _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not send picture."))
-            }
-            _isSubmitting.value = false
+                onProgress = progress,
+            ).fold({ "" }, { userFriendlyFirestoreMessage(it, "Could not send the file.") })
         }
+        // The upload carries on by itself, so the composer is free again.
+        onSuccess()
     }
 
     fun sendVoiceMessage(
@@ -355,32 +355,24 @@ class CapraViewModel(
         durationSec: Int,
         onSuccess: () -> Unit,
     ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
+        val myName = effectiveDisplayName
+        val myHandle = effectiveFarmName
+        Uploads.start { progress ->
             repository.sendDirectMessage(
                 otherUserId = target.userId,
                 otherUserName = target.displayName,
                 otherUserHandle = target.farmName,
-                myDisplayName = effectiveDisplayName,
-                myHandle = effectiveFarmName,
+                myDisplayName = myName,
+                myHandle = myHandle,
                 text = "",
                 messageType = DirectMessageType.VOICE,
                 audioBase64 = audioBase64,
                 audioDurationSec = durationSec,
-            ).onSuccess {
-                onSuccess()
-            }.onFailure { e ->
-                _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not send voice note."))
-            }
-            _isSubmitting.value = false
+                onProgress = progress,
+            ).fold({ "" }, { userFriendlyFirestoreMessage(it, "Could not send voice note.") })
         }
-    }
-
-    fun deleteMessageForEveryone(target: MemberProfile, message: DirectMessage, isLatest: Boolean) {
-        viewModelScope.launch {
-            repository.deleteMessageForEveryone(target.userId, message, isLatest)
-                .onFailure { e -> _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not delete message.")) }
-        }
+        // The upload carries on by itself, so the composer is free again.
+        onSuccess()
     }
 
     suspend fun loadVoiceMessageAudio(targetUserId: String, message: DirectMessage): Result<String> =
@@ -416,7 +408,10 @@ class CapraViewModel(
         viewModelScope.launch {
             val encoded = ImageEncoder.encodeAvatar(picture) ?: return@launch
             repository.publishAvatar(name, encoded)
-                .onFailure { Log.w(TAG, "Could not share the profile picture", it) }
+                .onFailure {
+                    Log.w(TAG, "Could not share the profile picture", it)
+                    _events.tryEmit("Friends can't see your picture: publish the new database rules.")
+                }
         }
     }
 
@@ -436,23 +431,20 @@ class CapraViewModel(
         photoBase64: String,
         onSuccess: () -> Unit,
     ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
+        val myName = effectiveDisplayName
+        val myFarm = effectiveFarmName
+        Uploads.start { progress ->
             repository.createPhotoPost(
-                authorName = effectiveDisplayName,
-                authorFarm = effectiveFarmName,
+                authorName = myName,
+                authorFarm = myFarm,
                 goatName = goatName,
                 breed = breed,
                 caption = caption,
                 photoBase64 = photoBase64,
-            ).onSuccess {
-                _events.tryEmit("Post shared to Goat Community!")
-                onSuccess()
-            }.onFailure { e ->
-                _events.tryEmit(userFriendlyFirestoreMessage(e, "Could not share post."))
-            }
-            _isSubmitting.value = false
+                onProgress = progress,
+            ).fold({ "Post shared to Goat Community!" }, { userFriendlyFirestoreMessage(it, "Could not share post.") })
         }
+        onSuccess()
     }
 
     fun editPhotoPost(

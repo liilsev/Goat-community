@@ -1,5 +1,6 @@
 package com.example.ui.feed
 
+import com.example.ui.components.PostMedia
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -490,15 +491,12 @@ fun PhotoPostCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .aspectRatio(4f / 3f)
-                    .clip(RoundedCornerShape(18.dp)),
+                    .padding(horizontal = 12.dp),
             ) {
-                Base64PhotoImage(
-                    base64 = post.photoBase64,
+                PostMedia(
+                    value = post.photoBase64,
                     cacheKey = post.id,
                     contentDescription = post.goatName.ifBlank { stringResource(R.string.cd_goat_photo) },
-                    modifier = Modifier.fillMaxSize(),
                 )
                 if (post.goatName.isNotBlank() || post.breed.isNotBlank()) {
                     GlassPill(
