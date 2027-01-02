@@ -858,7 +858,14 @@ class CapraRepository(
                 uid to myHandle.trim().take(60),
                 otherUserId to otherUserHandle.trim().take(60),
             )
-            val existingConv = convRef.get().await()
+            // The rules refuse to read a conversation that doesn't exist yet, so a refusal means it's new.
+            // (It is always one of ours: the id is built from both members.)
+            val conversationExists = try {
+                convRef.get().await().exists()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                false
+            }
             val msgRef = convRef.collection("messages").document()
             val preview = when (messageType) {
                 DirectMessageType.TEXT -> cleanText.take(500)
@@ -893,7 +900,7 @@ class CapraRepository(
                 }
             }
             val batch = db.batch()
-            if (existingConv.exists()) {
+            if (conversationExists) {
                 batch.update(
                     convRef,
                     mapOf(

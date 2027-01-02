@@ -21,6 +21,7 @@ import com.example.data.buildConversationId
 import com.example.data.userFriendlyFirestoreMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -201,6 +203,18 @@ class CapraViewModel(
                     val convId = buildConversationId(currentUserId, target.userId)
                     repository.observeMessages(convId)
                         .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
+                        // A chat can't be read until its first message exists: keep trying, so the
+                        // thread appears once one is sent.
+                        .retryWhen { error, _ ->
+                            val denied = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                            if (denied) {
+                                emit(UiState.Success(emptyList()))
+                                delay(1_500)
+                            }
+                            denied
+                        }
                         .catch { error ->
                             val root = unwrapFirestoreOrRethrow(error, "messages")
                             // Permission denied before first message exists is normal — render empty thread
