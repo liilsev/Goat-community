@@ -896,6 +896,11 @@ class CapraRepository(
                 false
             }
             val msgRef = convRef.collection("messages").document()
+            val file = when (messageType) {
+                DirectMessageType.TEXT -> ""
+                DirectMessageType.IMAGE -> SecureFiles.store(imageBase64)
+                DirectMessageType.VOICE -> SecureFiles.store(audioBase64)
+            }
             val preview = when (messageType) {
                 DirectMessageType.TEXT -> cleanText.take(500)
                 DirectMessageType.IMAGE -> {
@@ -905,11 +910,6 @@ class CapraRepository(
                     "$icon ${cleanText.ifEmpty { kind }}".take(500)
                 }
                 DirectMessageType.VOICE -> "🎤 Voice note (${formatDurationSec(audioDurationSec)})"
-            }
-            val file = when (messageType) {
-                DirectMessageType.TEXT -> ""
-                DirectMessageType.IMAGE -> SecureFiles.store(imageBase64)
-                DirectMessageType.VOICE -> SecureFiles.store(audioBase64)
             }
             val messagePayload = mutableMapOf<String, Any>(
                 "senderId" to uid,
