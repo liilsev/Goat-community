@@ -1,5 +1,6 @@
 package com.example.ui.feed
 
+import com.example.data.SecureFiles
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,7 +85,14 @@ fun CreatePhotoSheet(
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && context.contentResolver.getType(uri)?.startsWith("video/") == true) {
+            if (SecureFiles.videoFits(context, uri)) {
+                photoError = null
+                encodedPhoto = SecureFiles.pickedVideo(uri)
+            } else {
+                photoError = "Videos can be up to 90 MB."
+            }
+        } else if (uri != null) {
             photoError = null
             isEncoding = true
             scope.launch {
@@ -142,7 +150,7 @@ fun CreatePhotoSheet(
                     )
                     .clickable(enabled = !isEncoding && !isSubmitting) {
                         pickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                         )
                     }
                     .testTag("pick_photo_button"),
@@ -176,7 +184,7 @@ fun CreatePhotoSheet(
                                 .padding(12.dp),
                         ) {
                             Text(
-                                text = "Change image",
+                                text = "Change file",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -202,7 +210,7 @@ fun CreatePhotoSheet(
                             }
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Add a screenshot or image",
+                                text = "Add a screenshot, image or video",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )

@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.data.SecureFiles
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,8 +94,16 @@ fun Base64PhotoImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val bytes = remember(cacheKey, base64.length) {
-        ImageEncoder.decodeBase64(base64)
+    if (SecureFiles.isVideo(base64)) {
+        VideoTile(ref = base64, modifier = modifier)
+        return
+    }
+    val bytes = if (SecureFiles.isRef(base64)) {
+        produceState<ByteArray?>(null, base64) {
+            value = runCatching { SecureFiles.open(base64).readBytes() }.getOrNull()
+        }.value
+    } else {
+        remember(cacheKey, base64.length) { ImageEncoder.decodeBase64(base64) }
     }
     if (bytes != null) {
         AsyncImage(

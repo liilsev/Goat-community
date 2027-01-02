@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Base64
 import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
@@ -248,16 +249,17 @@ class CapraRepository(
             require(cleanCaption.isNotEmpty() && cleanCaption.length <= 600) {
                 "Caption must be between 1 and 600 characters."
             }
-            require(photoBase64.length in 20..MAX_PHOTO_BASE64_LENGTH) {
-                "Please choose a valid photo to share."
+            require(SecureFiles.isVideo(photoBase64) || photoBase64.length in 20..MAX_PHOTO_BASE64_LENGTH) {
+                "Please choose a valid photo or video to share."
             }
             val docRef = db.collection("photo_posts").document()
             docPath = docRef.path
+            val file = SecureFiles.store(photoBase64)
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "authorName" to safeName(authorName),
                 "caption" to cleanCaption,
-                "photoBase64" to photoBase64,
+                "photoBase64" to file,
                 "visibility" to COMMUNITY_VISIBILITY,
                 "likesCount" to 0L,
                 "commentsCount" to 0L,
@@ -273,7 +275,12 @@ class CapraRepository(
             if (goatName.isNotBlank()) payload["goatName"] = goatName.trim().take(40)
             if (breed.isNotBlank()) payload["breed"] = breed.trim().take(40)
 
-            docRef.set(payload).await()
+            try {
+                docRef.set(payload).await()
+            } catch (e: Exception) {
+                SecureFiles.delete(file)
+                throw e
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -318,7 +325,10 @@ class CapraRepository(
         return try {
             requireUserId()
             require(postId.isNotBlank()) { "Post ID is missing." }
-            db.collection("photo_posts").document(postId).delete().await()
+            val postRef = db.collection("photo_posts").document(postId)
+            val file = postRef.get().await().getString("photoBase64").orEmpty()
+            postRef.delete().await()
+            SecureFiles.delete(file)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -851,7 +861,9 @@ class CapraRepository(
                 DirectMessageType.TEXT -> require(cleanText.isNotEmpty()) {
                     "Message cannot be empty."
                 }
-                DirectMessageType.IMAGE -> require(imageBase64.length in 20..MAX_PHOTO_BASE64_LENGTH) {
+                DirectMessageType.IMAGE -> require(
+                    SecureFiles.isVideo(imageBase64) || imageBase64.length in 20..MAX_PHOTO_BASE64_LENGTH
+                ) {
                     "Please choose a valid picture to send."
                 }
                 DirectMessageType.VOICE -> {
@@ -886,19 +898,18 @@ class CapraRepository(
             val msgRef = convRef.collection("messages").document()
             val preview = when (messageType) {
                 DirectMessageType.TEXT -> cleanText.take(500)
-                DirectMessageType.IMAGE -> if (cleanText.isNotEmpty()) "📷 $cleanText".take(500) else "📷 Photo"
+                DirectMessageType.IMAGE -> {
+                    val video = SecureFiles.isVideo(file)
+                    val icon = if (video) "🎬" else "📷"
+                    val kind = if (video) "Video" else "Photo"
+                    "$icon ${cleanText.ifEmpty { kind }}".take(500)
+                }
                 DirectMessageType.VOICE -> "🎤 Voice note (${formatDurationSec(audioDurationSec)})"
             }
-            val voiceChunks: List<String> = if (
-                messageType == DirectMessageType.VOICE && audioBase64.length > MAX_AUDIO_BASE64_LENGTH
-            ) {
-                audioBase64.chunked(VOICE_CHUNK_SIZE_CHARS).also { chunks ->
-                    require(chunks.size <= MAX_VOICE_CHUNKS) {
-                        "Voice note is too large. Keep it under 10 minutes."
-                    }
-                }
-            } else {
-                emptyList()
+            val file = when (messageType) {
+                DirectMessageType.TEXT -> ""
+                DirectMessageType.IMAGE -> SecureFiles.store(imageBase64)
+                DirectMessageType.VOICE -> SecureFiles.store(audioBase64)
             }
             val messagePayload = mutableMapOf<String, Any>(
                 "senderId" to uid,
@@ -908,13 +919,11 @@ class CapraRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
             )
             if (messageType == DirectMessageType.IMAGE) {
-                messagePayload["imageBase64"] = imageBase64
+                messagePayload["imageBase64"] = file
             } else if (messageType == DirectMessageType.VOICE) {
                 messagePayload["audioDurationSec"] = audioDurationSec
-                messagePayload["audioChunkCount"] = voiceChunks.size
-                if (voiceChunks.isEmpty()) {
-                    messagePayload["audioBase64"] = audioBase64
-                }
+                messagePayload["audioChunkCount"] = 0
+                messagePayload["audioBase64"] = file
             }
             val batch = db.batch()
             if (conversationExists) {
@@ -943,13 +952,12 @@ class CapraRepository(
                 )
             }
             batch.set(msgRef, messagePayload)
-            voiceChunks.forEachIndexed { idx, chunk ->
-                batch.set(
-                    msgRef.collection("audio_chunks").document(idx.toString()),
-                    mapOf("index" to idx, "data" to chunk),
-                )
+            try {
+                batch.commit().await()
+            } catch (e: Exception) {
+                SecureFiles.delete(file)
+                throw e
             }
-            batch.commit().await()
             Result.success(convId)
         } catch (e: CancellationException) {
             throw e
@@ -959,7 +967,40 @@ class CapraRepository(
         }
     }
 
+    /** Removes one of my messages from both sides, along with its file. */
+    suspend fun deleteMessageForEveryone(
+        otherUserId: String,
+        message: DirectMessage,
+        isLatest: Boolean,
+    ): Result<Unit> {
+        var path = "conversations"
+        return try {
+            val uid = requireUserId()
+            require(message.senderId == uid) { "You can only delete your own messages for everyone." }
+            val convRef = db.collection("conversations").document(buildConversationId(uid, otherUserId))
+            val msgRef = convRef.collection("messages").document(message.id)
+            path = msgRef.path
+            val batch = db.batch()
+            batch.delete(msgRef)
+            if (isLatest) batch.update(convRef, "lastMessageText", "Message deleted")
+            batch.commit().await()
+            SecureFiles.delete(message.imageBase64)
+            SecureFiles.delete(message.audioBase64)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchVoiceAudioBase64(otherUserId: String, message: DirectMessage): Result<String> {
+        if (SecureFiles.isRef(message.audioBase64)) {
+            return runCatching {
+                Base64.encodeToString(SecureFiles.open(message.audioBase64).readBytes(), Base64.NO_WRAP)
+            }
+        }
         if (message.audioBase64.isNotBlank()) return Result.success(message.audioBase64)
         if (message.audioChunkCount <= 0) {
             return Result.failure(IllegalStateException("Voice note audio is missing."))

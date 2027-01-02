@@ -1,5 +1,8 @@
 package com.example
 
+import kotlinx.coroutines.launch
+import com.example.data.HiddenMessages
+import com.example.data.SecureFiles
 import com.example.notify.MessageAlerts
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Badge
@@ -157,6 +160,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        SecureFiles.init(this)
+        HiddenMessages.load(this)
         if (savedInstanceState == null) readNotificationTap(intent)
         setContent {
             CapraTheme {
@@ -192,7 +197,10 @@ fun AppContent() {
     val user = currentUser
     if (user == null) {
         val signedOutContext = LocalContext.current
-        LaunchedEffect(Unit) { MessageAlerts.stop(signedOutContext) }
+        LaunchedEffect(Unit) {
+            MessageAlerts.stop(signedOutContext)
+            SecureFiles.clearCache()
+        }
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
         val context = LocalContext.current
@@ -322,6 +330,7 @@ private fun CapraAuthenticatedApp(
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(currentUserId) {
         MessageAlerts.start(context, currentUserId)
+        launch { SecureFiles.retryDeletes() }
         if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
@@ -380,6 +389,9 @@ private fun CapraAuthenticatedApp(
             },
             onLoadVoiceAudio = { msg -> viewModel.loadVoiceMessageAudio(chatTarget.userId, msg) },
             onNotice = { msg -> viewModel.emitNotice(msg) },
+            onDeleteForEveryone = { msg, isLatest ->
+                viewModel.deleteMessageForEveryone(chatTarget, msg, isLatest)
+            },
         )
         return
     }

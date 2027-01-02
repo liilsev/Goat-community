@@ -1,5 +1,12 @@
 package com.example.ui.messages
 
+import com.example.data.buildConversationId
+import com.example.data.SecureFiles
+import com.example.data.HiddenMessages
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import com.example.notify.MessageAlerts
 import androidx.compose.foundation.shape.CircleShape
 import androidx.activity.compose.BackHandler
@@ -200,7 +207,12 @@ fun MessagesInboxScreen(
                         val otherName = conversation.otherUserName(currentUserId)
                         val otherHandle = conversation.otherUserHandle(currentUserId)
                         val unread = MessageAlerts.isUnread(conversation, currentUserId)
-                        val preview = if (conversation.lastSenderId == currentUserId) {
+                        val hidden = HiddenMessages.isPreviewHidden(
+                            currentUserId, conversation.id, conversation.lastMessageAt?.toDate()?.time ?: 0L,
+                        )
+                        val preview = if (hidden) {
+                            "Message deleted"
+                        } else if (conversation.lastSenderId == currentUserId) {
                             "You: ${conversation.lastMessageText}"
                         } else {
                             conversation.lastMessageText
@@ -296,6 +308,7 @@ fun DirectChatScreen(
     onSendVoiceMessage: (audioBase64: String, durationSec: Int, onSuccess: () -> Unit) -> Unit,
     onLoadVoiceAudio: suspend (DirectMessage) -> Result<String>,
     onNotice: (String) -> Unit,
+    onDeleteForEveryone: (DirectMessage, Boolean) -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
@@ -409,7 +422,14 @@ fun DirectChatScreen(
     val photoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && context.contentResolver.getType(uri)?.startsWith("video/") == true) {
+            if (SecureFiles.videoFits(context, uri)) {
+                pendingImageBase64 = SecureFiles.pickedVideo(uri)
+                showEmojiPicker = false
+            } else {
+                showNotice("Videos can be up to 90 MB.")
+            }
+        } else if (uri != null) {
             scope.launch {
                 isEncodingImage = true
                 com.example.data.ImageEncoder.encodeUriToBase64(context, uri)
@@ -425,7 +445,10 @@ fun DirectChatScreen(
         }
     }
 
-    val messagesList = (messagesState as? UiState.Success)?.data.orEmpty()
+    var messageToDelete by remember { mutableStateOf<DirectMessage?>(null) }
+    val convId = buildConversationId(currentUserId, target.userId)
+    val allMessages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val messagesList = allMessages.filterNot { HiddenMessages.isHidden(currentUserId, convId, it.id) }
     LaunchedEffect(messagesList.size) {
         if (messagesList.isNotEmpty()) {
             listState.animateScrollToItem(messagesList.lastIndex)
@@ -486,7 +509,7 @@ fun DirectChatScreen(
                     }
 
                     is UiState.Success -> {
-                        if (messagesState.data.isEmpty()) {
+                        if (messagesList.isEmpty()) {
                             item(key = "chat_empty") {
                                 Box(
                                     modifier = Modifier
@@ -516,7 +539,7 @@ fun DirectChatScreen(
                                 }
                             }
                         } else {
-                            items(messagesState.data, key = { it.id }) { msg ->
+                            items(messagesList, key = { it.id }) { msg ->
                                 val isPlayingThis = playingMessageId == msg.id
                                 val isLoadingThis = loadingVoiceMessageId == msg.id
                                 DirectMessageBubble(
@@ -527,6 +550,7 @@ fun DirectChatScreen(
                                     playbackProgress = if (isPlayingThis) playingProgress else 0f,
                                     playbackElapsedSec = if (isPlayingThis) playingElapsedSec else 0,
                                     onImageClick = { viewerMessage = msg },
+                                    onLongPress = { messageToDelete = msg },
                                     onToggleVoicePlay = {
                                         if (isPlayingThis) {
                                             voicePlayer.stop()
@@ -552,7 +576,7 @@ fun DirectChatScreen(
                                                     showNotice(err)
                                                 },
                                             )
-                                        } else if (msg.audioBase64.isNotBlank()) {
+                                        } else if (msg.audioBase64.isNotBlank() && !SecureFiles.isRef(msg.audioBase64)) {
                                             voicePlayer.play(
                                                 messageId = msg.id,
                                                 audioBase64 = msg.audioBase64,
@@ -703,7 +727,7 @@ fun DirectChatScreen(
                                 )
                             }
                             Text(
-                                text = "Picture ready to send",
+                                text = if (SecureFiles.isVideo(previewB64)) "Video ready to send" else "Picture ready to send",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
@@ -774,7 +798,7 @@ fun DirectChatScreen(
                             onClick = {
                                 photoPickerLauncher.launch(
                                     androidx.activity.result.PickVisualMediaRequest(
-                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo
                                     )
                                 )
                             },
@@ -906,6 +930,41 @@ fun DirectChatScreen(
         }
     }
 
+    messageToDelete?.let { msg ->
+        val isLatest = allMessages.lastOrNull()?.id == msg.id
+        val close = { messageToDelete = null }
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Delete message?") },
+            text = {
+                Column {
+                    if (msg.senderId == currentUserId) {
+                        TextButton(
+                            onClick = {
+                                voicePlayer.stop()
+                                onDeleteForEveryone(msg, isLatest)
+                                close()
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("delete_for_everyone"),
+                        ) { Text("Delete for everyone") }
+                    }
+                    TextButton(
+                        onClick = {
+                            voicePlayer.stop()
+                            HiddenMessages.hide(
+                                context, currentUserId, convId, msg.id,
+                                latestSentAt = msg.createdAt?.toDate()?.time.takeIf { isLatest },
+                            )
+                            close()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("delete_for_me"),
+                    ) { Text("Delete for me") }
+                }
+            },
+            confirmButton = { TextButton(onClick = close) { Text("Cancel") } },
+        )
+    }
+
     viewerMessage?.let { imgMsg ->
         FullScreenImageViewerDialog(
             imageBase64 = imgMsg.imageBase64,
@@ -916,6 +975,7 @@ fun DirectChatScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DirectMessageBubble(
     message: DirectMessage,
@@ -925,6 +985,7 @@ private fun DirectMessageBubble(
     playbackProgress: Float,
     playbackElapsedSec: Int,
     onImageClick: () -> Unit,
+    onLongPress: () -> Unit,
     onToggleVoicePlay: () -> Unit,
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -945,7 +1006,9 @@ private fun DirectMessageBubble(
             Text(
                 text = message.text.trim(),
                 fontSize = androidx.compose.ui.unit.TextUnit(42f, androidx.compose.ui.unit.TextUnitType.Sp),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         } else {
             val bubbleModifier = if (isMine) {
@@ -971,7 +1034,7 @@ private fun DirectMessageBubble(
                     .clearGlassCard(shape = shape)
             }
 
-            Box(modifier = bubbleModifier) {
+            Box(modifier = bubbleModifier.combinedClickable(onClick = {}, onLongClick = onLongPress)) {
                 when (type) {
                     com.example.data.DirectMessageType.IMAGE -> {
                         Column(modifier = Modifier.padding(6.dp)) {
@@ -983,7 +1046,7 @@ private fun DirectMessageBubble(
                                     .width(232.dp)
                                     .height(196.dp)
                                     .clip(RoundedCornerShape(15.dp))
-                                    .clickable(onClick = onImageClick)
+                                    .combinedClickable(onClick = onImageClick, onLongClick = onLongPress)
                                     .testTag("chat_image_${message.id}"),
                             )
                             if (message.text.isNotBlank()) {
